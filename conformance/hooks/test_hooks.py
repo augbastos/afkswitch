@@ -415,6 +415,13 @@ def test_other_tools_and_odd_inputs_are_still_declined_while_away(files, monkeyp
     assert result["hookSpecificOutput"]["decision"]["behavior"] == "deny"
 
 
+def test_a_question_to_the_human_stays_open_while_away(files, monkeypatch):
+    monkeypatch.delenv("AFKSWITCH_KEEP_PROMPTS", raising=False)
+    state(files[0])
+    raw = json.dumps({"hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion", "tool_input": {}})
+    assert call(files, monkeypatch, "claude", "PermissionRequest", raw=raw) is None
+
+
 @pytest.mark.parametrize("host", ["codex", "agy"])
 def test_only_claude_code_declines_prompts(files, monkeypatch, host):
     monkeypatch.delenv("AFKSWITCH_KEEP_PROMPTS", raising=False)
