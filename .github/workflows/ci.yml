@@ -1,4 +1,3 @@
-# CI profile: public
 name: CI
 
 # One run per change: pushes to main, and pull requests (which cover their branches).
