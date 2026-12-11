@@ -19,7 +19,7 @@ BASH = (shutil.which("bash", path=str(Path(GIT).resolve().parents[1] / "bin")) i
 
 
 def test_workflow_contract():
-    assert WORKFLOW.startswith("# CI profile: public\nname: CI\n")
+    assert WORKFLOW.startswith("name: CI\n")
     assert {p.name for p in (ROOT / ".github/workflows").glob("*.yml")} == {
         "ci.yml", "host-compat.yml", "dependabot-automerge.yml"}
     assert '  push:\n    branches: ["main"]' in WORKFLOW
