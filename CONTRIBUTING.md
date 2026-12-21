@@ -4,52 +4,58 @@ AFKSwitch should stay small.
 
 ## Design rule
 
-**Reuse native host capabilities before building infrastructure.**
-
-A new adapter should first ask:
-
-1. Can the host persist small local state?
-2. Can it discover peer sessions natively?
-3. Can it message peers natively?
-4. Can it request replies or receive lifecycle events natively?
-
-Only add a fallback when a required capability truly does not exist.
+Reuse what Claude Code already does before building anything. The mod uses the host's own
+file watcher, session list, transcript rows and SendMessage. It adds no daemon, server,
+database or message broker.
 
 ## Product boundary
 
 AFKSwitch owns:
 
-- `/afk`;
-- `/back`;
-- the portable presence contract;
-- host adapters for those semantics.
+- `/afk`, `/back` and the switch;
+- the on-disk presence protocol in [`spec/presence.md`](spec/presence.md);
+- the one-file CLI in `cli/afkswitch.py`.
 
-It does not own general fleet discovery, arbitrary broadcasting, scheduling, orchestration, remote-control infrastructure, authentication, or permission management.
+It does not own fleet discovery, broadcasting, scheduling, orchestration, remote control,
+authentication or permission management. Presence is not permission: do not add a path
+where being away approves something.
+
+## Layout
+
+| Path | What is in it |
+|---|---|
+| `plugin/` | The Claude Code mod: `hooks/presence.ts` (state and rules), `hooks/switch.tsx` (commands, switch, hooks), `hooks/decorations.ts` |
+| `cli/` | The standard-library CLI |
+| `spec/` | The presence protocol and the state schema |
+| `test/` | Tests for the state files and the CLI, and repository checks |
+| `experimental/` | Frozen adapters for other agents, with their own tests |
+| `docs/` | Details and the coverage record |
+
+## Tests
+
+Run these from the repository root. Python 3.9 or newer and Node 22.6 or newer.
+
+```text
+node --experimental-strip-types --no-warnings --test test/state.fs.test.ts
+python -m unittest discover -s test -p "test_*.py"
+claude plugin test plugin
+```
+
+Run `claude plugin test` from outside the checkout and pass the path: Claude Code will not run
+`plugin test` inside a folder it has not trusted. For example, from your home folder:
+`claude plugin test <path to the clone>/plugin`.
+
+The first command runs the mod's state code against real files. The second tests the CLI
+and the repository: no personal paths in tracked files, the CI contract, and versions that
+agree. The third runs the mod against a simulated Claude Code host. CI repeats them, and
+also runs `claude plugin validate --strict` on the plugin and on the marketplace manifest.
+
+For the frozen adapters, see [`experimental/conformance/README.md`](experimental/conformance/README.md).
 
 ## Pull requests
 
-Keep changes focused. Update documentation and validation whenever behavior or a manifest changes.
-Before opening a pull request, run `python scripts/validate.py` and `python -m pytest conformance`
-(see [`conformance/README.md`](conformance/README.md)); a new adapter follows
-[`adapters/README.md`](adapters/README.md). New host support must document its actual capability level: state-only, notify, or fan-in.
-
-Do not claim host parity without a reproducible test.
-
-## Compatibility
-
-Preserve the portable contract in `spec/presence.md`. Host-specific behavior belongs in adapter documentation or narrowly scoped skill instructions.
-
-### Live check
-
-A host's hooks claim `sync` only after this check, recorded in
-[`docs/compatibility.md`](docs/compatibility.md) with the host version, date and OS:
-
-1. Run `python scripts/install.py --host <id>` and approve whatever the host asks
-   (Codex `/hooks`, Hermes's first-run approval).
-2. With the agent open, run `afkswitch afk` in a terminal. At the agent's next hook boundary
-   (new session, prompt, tool call or model call, per the matrix) the model must be able to
-   quote the `[AFKSwitch g<N>]` line.
-3. For hosts told once per generation, a second prompt must not repeat it.
-4. Run `afkswitch back`; the agent must stop treating you as away.
-5. Run `python scripts/install.py --host <id> --uninstall` and check the config files are
-   back to their previous content.
+Keep changes focused. Update the README and the docs when behavior changes: they state
+what the code does. Do not claim a host works without a test or a dated live check, and
+record a live check in [`docs/compatibility.md`](docs/compatibility.md) with the host
+version, the date and the operating system. Do not put local paths, personal data or
+machine descriptions in tracked files.

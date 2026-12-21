@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/augbastos/afkswitch/blob/main/spec/state.schema.json",
   "title": "AFKSwitch state, version 2",
-  "description": "~/.afkswitch/state.json. Written only through the state protocol in spec/presence.md. Version 1 files (state.v1.schema.json) are read and migrated.",
+  "description": "~/.afkswitch/state.json. Written only through the state protocol in spec/presence.md. A version 1 file is not migrated: it reads as invalid, is backed up and is replaced by the next change.",
   "type": "object",
   "additionalProperties": false,
   "required": [

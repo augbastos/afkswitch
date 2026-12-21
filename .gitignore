@@ -3,6 +3,10 @@ __pycache__/
 *.pyc
 .DS_Store
 .pytest_cache/
-evals/results*.json
 /.test-*/
+/experimental/.test-*/
 /.github/ci/node_modules/
+/.github/ci/floor/node_modules/
+# Claude Code writes its type declarations and a tsconfig.json beside a mod it loads from a folder you own.
+/plugin/.claude-plugin/types/
+/plugin/tsconfig.json

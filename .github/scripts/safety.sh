@@ -12,7 +12,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 curl -sSfL -o "$tmp/gl.tgz" https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz
 echo "5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba  $tmp/gl.tgz" | sha256sum -c -
 tar -xzf "$tmp/gl.tgz" -C "$tmp" gitleaks
-# The PR must not configure its own scanner (AUG-958): drop its gitleaks files from this scan-only
+# The PR must not configure its own scanner: drop its gitleaks files from this scan-only
 # checkout, use the built-in rules, an ignore file outside the checkout, and ignore gitleaks:allow.
 # --text beats a .gitattributes binary mark; first-parent diffs show secrets added in merge commits.
 rm -rf -- .gitleaks.toml .gitleaksignore

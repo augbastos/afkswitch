@@ -1,0 +1,39 @@
+name: weekly
+
+# Weekly: the plugin against the Claude Code that people install today, and against the public
+# type declarations of the mod API. No secrets, no login, no auto-fix: a red run is the only signal.
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  latest:
+    name: Claude Code latest
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Install the latest Claude Code
+        run: |
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/cc" @anthropic-ai/claude-code@latest
+          echo "$RUNNER_TEMP/cc/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Validate and test the plugin
+        run: bash .github/scripts/claude-checks.sh mod
+      - name: Install, update and uninstall
+        run: bash .github/scripts/claude-checks.sh install
+      - name: Type-check the mod against the published declarations
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/claude-code.d.ts" https://raw.githubusercontent.com/anthropics/claude-code/main/mods/types/claude-code.d.ts
+          npx -y -p typescript@5 tsc --noEmit --target es2023 --lib es2023 --module esnext --moduleResolution bundler \
+            --strict --noUncheckedIndexedAccess --skipLibCheck --jsx react --jsxFactory h --jsxFragmentFactory Fragment \
+            "$RUNNER_TEMP/claude-code.d.ts" plugin/hooks/switch.tsx

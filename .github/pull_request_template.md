@@ -4,16 +4,11 @@
 
 ## Native capability reused
 
-## Capability level
-
-- [ ] State-only
-- [ ] Notify
-- [ ] Fan-in
-- [ ] Not adapter-related
-
 ## Validation
 
-- [ ] `python scripts/validate.py`
+- [ ] `node --experimental-strip-types --no-warnings --test test/state.fs.test.ts`
+- [ ] `python -m unittest discover -s test -p "test_*.py"`
+- [ ] `claude plugin test plugin`
 - [ ] Documentation updated
 - [ ] No new daemon/server/database/polling loop unless the host truly requires it
 - [ ] Presence semantics do not change permission semantics

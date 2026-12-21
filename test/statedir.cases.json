@@ -1,0 +1,14 @@
+[
+  {"env": {"AFKSWITCH_STATE_DIR": "/x/state/"}, "expect": "/x/state"},
+  {"env": {"AFKSWITCH_STATE_DIR": "/x/state", "HOME": "/srv/h"}, "expect": "/x/state"},
+  {"env": {"OS": "Windows_NT", "USERPROFILE": "E:\\profile", "HOME": "/srv/h"}, "expect": "E:/profile/.afkswitch"},
+  {"env": {"OS": "Windows_NT", "USERPROFILE": "relative", "HOME": "/srv/h"}, "expect": "/srv/h/.afkswitch"},
+  {"env": {"OS": "Windows_NT", "HOME": "D:\\h"}, "expect": "D:/h/.afkswitch"},
+  {"env": {"HOME": "/srv/h", "USERPROFILE": "E:\\profile"}, "expect": "/srv/h/.afkswitch"},
+  {"env": {"HOME": "/srv/h/"}, "expect": "/srv/h/.afkswitch"},
+  {"env": {"AFKSWITCH_STATE_DIR": "E:\\state\\"}, "expect": "E:/state"},
+  {"env": {"AFKSWITCH_STATE_DIR": "relative/state", "HOME": "/srv/h"}, "expect": ""},
+  {"env": {"AFKSWITCH_STATE_DIR": "/"}, "expect": ""},
+  {"env": {"AFKSWITCH_STATE_DIR": "C:\\"}, "expect": ""},
+  {"env": {"AFKSWITCH_STATE_DIR": "D:"}, "expect": ""}
+]

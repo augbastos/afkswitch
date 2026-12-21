@@ -1,0 +1,39 @@
+{
+  "name": "afkswitch",
+  "displayName": "AFKSwitch",
+  "description": "AFKSwitch by augbastos — Tell your agents when you're away and when you're back.",
+  "version": "0.10.0",
+  "author": {
+    "name": "Augusto Bastos",
+    "url": "https://github.com/augbastos"
+  },
+  "repository": "https://github.com/augbastos/afkswitch",
+  "homepage": "https://github.com/augbastos/afkswitch",
+  "documentationUrl": "https://github.com/augbastos/afkswitch/blob/main/docs/details.md",
+  "privacyPolicyUrl": "https://github.com/augbastos/afkswitch/blob/main/PRIVACY.md",
+  "license": "MIT",
+  "keywords": [
+    "ai-agents",
+    "presence",
+    "afk",
+    "claude-code",
+    "agent-ux"
+  ],
+  "engines": {
+    "claude-code": ">=2.1.333"
+  },
+  "userConfig": {
+    "declineWhileAway": {
+      "type": "boolean",
+      "title": "Decline approval requests while away",
+      "description": "Off: approval requests wait for you, as Claude Code does on its own. On: while you are away, a request that would wait for you is declined instead, so the agent moves on. It never approves anything, leaves questions and plan prompts to you, does nothing in sessions with no person at them, and stops after 20 declines in a row.",
+      "default": false
+    },
+    "decorations": {
+      "type": "boolean",
+      "title": "Playful labels beside the switch",
+      "description": "Show a small label beside the switch while you are away, such as \"sleeping\" or \"coffee break\".",
+      "default": false
+    }
+  }
+}

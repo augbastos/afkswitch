@@ -2,77 +2,75 @@
 
 ## Scope
 
-AFKSwitch communicates human presence. It is not a permission system, credential manager, sandbox, or security boundary.
+AFKSwitch tells agents whether you are away. It is not a permission system, a credential
+manager, a sandbox or a security boundary. The note it writes is information for the
+model, not an authorization.
 
-The project intentionally avoids:
+The plugin and the CLI do not collect credentials, bypass authentication, raise
+privileges, run a daemon, open a network listener, send telemetry or take destructive
+actions.
 
-- credential collection;
-- authentication bypass;
-- privilege escalation;
-- background daemons;
-- network listeners;
-- custom message brokers;
-- telemetry;
-- automatic destructive actions.
+## What the plugin does
 
-Explicit `/afk` and `/back` commands run the bundled standard-library state helper,
-which reads and writes the `~/.afkswitch` folder and exits. Version 0.6 replaces the
-earlier "no hooks" constraint with two read-only lifecycle hooks, `SessionStart` and
-`UserPromptSubmit`, so sessions opened after `/afk` and changes from other hosts are
-reconciled; in Claude Code it also runs on `PostToolUse`, so a running turn sees a click. They run `scripts/presence_hook.py`, read `~/.afkswitch/state.json` through
-that helper and the end of the session transcript (the last 256 KiB, widening to 4 MiB and at most 64 MiB only while no marker is found) for the last AFKSwitch
-marker, and output the universal presence event, plus the skill's fixed guidance text,
-as host context only when needed.
-Antigravity's PreInvocation variant reads state only and emits an ephemeral AFK event.
-These hooks never write state or transcripts, change permissions, poll, run in the
-background or use the network. In Claude Code a third read-only hook, `PermissionRequest`,
-declines the host's own approval prompts while the saved state is `afk`: it outputs a deny
-decision and never an allow, so the worst a forged state file can do is make prompts be
-declined. It leaves the prompt alone only for the state helper's own run (a Python
-interpreter, the helper, then `afk`, `back` or `read`, with nothing chained before or after
-it outside quoted text; a command that merely mentions the helper is declined) and when
-`AFKSWITCH_KEEP_PROMPTS` is `1`, `true` or `yes`. Errors exit 0 with no output; a broken hook cannot block the host,
-but may leave session awareness stale. The same script serves Codex, Hermes Agent, Cursor,
-GitHub Copilot CLI and Antigravity with each host's own output shape; none of those is
-selected by a default manifest or verified in a live host.
+The Claude Code plugin is a TypeScript mod. It runs inside Claude Code and starts only
+short commands: one `claude agents --json --all` for the `/back` summary and, on macOS
+and Linux, `chmod 700` on the state folder.
 
-`scripts/install.py` is the only part that edits other programs' files, and only after
-showing a diff and getting a yes (or `--yes`). It parses JSON and refuses files it cannot
-parse, writes YAML and TOML only inside its own marked block and refuses when the same key
-exists outside it, backs each existing file up first, and writes atomically. Hook commands
-name an absolute interpreter and the installed copy, which lives outside the state folder:
-an agent allowed to write presence (for example Codex with `--codex-writable-state`) can
-change who is away, never the code the hooks run. It uses no network.
+- It reads and writes the files in `~/.afkswitch/` (see [privacy](PRIVACY.md)). Every
+  change takes a lock, writes a temporary file, renames it over `state.json` and reads
+  it back. If anything fails, the last valid state stays.
+- It writes one short note into a conversation's transcript when your presence changes.
+  The note is a statement of fact and gives no order.
+- 0.9 listed sessions with a ListAgents tool call that did not consult your permission
+  rules. 0.10.0 makes no tool call on your behalf; `/back` runs `claude agents --json
+  --all` itself, a read-only command that is also outside permission rules. It runs with
+  the plugin's own folder as working directory, not the open project.
+- `/back ask` opens one model turn that asks the model to send the question with Claude
+  Code's SendMessage tool. Claude Code's own rules for messages between sessions apply.
+  Session names go into that prompt as quoted labels cut to 60 characters. It is refused in
+  a session with no person at it.
+- An error in any hook falls back to Claude Code's own answer. A hook can still take time:
+  a presence change waits up to 6 seconds for the lock. The cost of a failure is that a
+  session may not be told about your presence.
+- It registers no `tool.call` or `tool.run` hook, so it does not change how Claude Code runs a tool.
+  It checks the state file once per batch of tool calls.
 
-The optional Claude Code terminal function-hooks module reads the local state file and
-the skills' own `references/message.md` through `$.fs.read`. It never writes, creates or
-migrates the state file itself, reads a transcript, runs Python on render, starts a
-background process or uses the network. Unknown state is neutral. A click is explicit
-intent to run the bundled state helper once through `$.process.run` (no shell, fixed
-arguments `afk` or `back`, no context, working directory the plugin's own folder so a
-`python` planted in the open project is not picked up), so it takes effect even while a
-turn is running. Only that helper writes state. After a change, the module lists sessions
-with the host's `ListAgents` tool and sends each live local interactive session the
-skill's fixed message through `$.session.send`. In its own session it writes one dim
-`/afkswitch:afk` or `/afkswitch:back` line to the transcript (`$.ui.log`, never sent to
-the model) and appends the same fixed message as a user-role row (`$.session.append`), so
-the running turn reads the presence guidance. None of this grants anything, and every
-session's permission rules are untouched. Pending actions cannot be pressed twice; failures display disk truth and
-an error mark, never an assumed successful transition. Hook failures call `next(e)`.
+What was tested, and how, is on the [compatibility page](docs/compatibility.md). This page
+makes no claim about it.
 
-Transcript markers and opaque presence context are informational, not authorization or
-a security boundary. The bounded tail (at most 64 MiB) can omit an old marker; a same-generation state
-recreation can be indistinguishable from a repeat without a checkpoint. The hook adds
-no durable checkpoint, database or service. See the [sync contract](spec/presence.md#session-local-awareness-and-sync).
+## Approvals
 
-## Security model
+Presence is not permission. By default AFKSwitch does not touch approval requests.
 
-`/afk` and `/back` must never be interpreted as authorization for a deploy, merge, publication, purchase, destructive operation, production change, credential use, or elevation that otherwise required approval.
+With the option `declineWhileAway` on, a request that would wait for you is declined at
+once while you are away, in an interactive session. That includes a request you would
+otherwise have approved from Remote Control. The mod can only decline, never approve, so the
+worst that a forged state file can do is make requests be declined. It leaves alone
+AskUserQuestion and plan-mode prompts, sessions with no person at them, and any request
+another hook already decided. After 20 declines in a row with no tool that ran in between,
+it stops. With the option off the mod does not register this hook at all.
 
-Host adapters should prefer native messaging and permission primitives. A peer message must not be used to route around the permission decision of another session.
+## The state file
+
+Any program that can write your `~/.afkswitch` folder can change your presence. Keep the
+folder private: on macOS and Linux the plugin and the CLI narrow it to mode 0700, except a
+folder you named in `AFKSWITCH_STATE_DIR` that already existed (see [privacy](PRIVACY.md)).
+`AFKSWITCH_STATE_DIR` must be an absolute path to a folder; anything else is refused. A
+writer checks that it still holds the lock before each change it makes, so one that stalled
+past the stale age and lost the lock normally saves nothing; the check narrows that window
+but does not close it (see the [specification](spec/presence.md)). A forged note reaches the model as a quoted string, cut to 300
+characters. The note rules are in the [specification](spec/presence.md).
+
+
+## Experimental code
+
+`experimental/` holds frozen adapters for other agents. Its installer is the only code in
+this repository that edits another program's files. It shows a diff first and asks, unless
+you pass `--yes`. It refuses to install for Claude Code. It is not exercised against current
+hosts.
 
 ## Reporting a vulnerability
 
-Please open a private GitHub security advisory for the repository when available. Do not include secrets, tokens, credentials, or sensitive personal data in a public issue.
-
-For non-security bugs, use GitHub Issues.
+Please open a private GitHub security advisory for the repository. Do not include
+secrets, tokens, credentials or sensitive personal data in a public issue. For other bugs,
+use GitHub Issues.
