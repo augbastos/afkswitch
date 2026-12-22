@@ -22,6 +22,9 @@ Everything is in `~/.afkswitch/` (or the folder in `AFKSWITCH_STATE_DIR`), on yo
   the path of that session's transcript and is used only to tell when the session last
   moved. `/back` removes the file of a session that is no longer running, only when the file
   is named as a session id; any other file there is left alone.
+- `declined/<session id>`: only with `declineWhileAway` on, one line per declined request:
+  the tool's name, never the command or the file it was about. The next `/back` (or the switch)
+  shows them to you and removes the file.
 - `state.json.corrupt-<time>`: a copy of a state file that was damaged or in an old
   format, made before it is replaced. It can hold an old note. Delete it any time.
 
@@ -58,7 +61,7 @@ those sessions are in that turn.
 - The `hooks` key of your user settings, once at session start, to warn you when hooks
   from an older install are still there. Nothing from it is stored or sent.
 - With `declineWhileAway` on, the tool name of each approval request that would wait for
-  you. It is not stored or sent.
+  you. It is kept in `declined/` until you return, and never sent.
 
 ## Who can read the folder
 

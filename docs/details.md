@@ -138,6 +138,11 @@ in `sessions/` is left alone. An entry of an unexpected shape in the `claude age
 output is skipped. If `claude agents` does not run, or a summary cannot be built, `/back`
 still ends your absence.
 
+With `declineWhileAway` on, a last line says what was declined while you were away, by session
+and tool: `Requests declined (3): web (Bash 2, Edit 1)`. Each session keeps its own list in
+`declined/<session id>`, and the first `/back` or press that shows the lists removes them. The
+CLI's `back` does not show them, so they wait for the next `/back` or press. A session that is gone is named by the start of its id.
+
 In an interactive session the summary is shown to you only and is not added to the
 session's context. In `claude -p` it is part of the output.
 
@@ -213,6 +218,7 @@ your screen sees the label. There is no animation.
 | `~/.afkswitch/state.json.lock.break` | Held for milliseconds while a dead lock is removed |
 | `~/.afkswitch/present` | Exists while `state.json` says available. Created by the first `/back`, removed by `/afk` |
 | `~/.afkswitch/sessions/<session id>` | One small file per interactive session, and one for the first session of any kind that finds no state folder: the path of its transcript |
+| `~/.afkswitch/declined/<session id>` | Only with `declineWhileAway` on: the tool's name, one line per declined request. Removed by the next `/back` |
 | `~/.afkswitch/state.json.corrupt-<time>` | The old file, saved before a damaged one was replaced |
 | `state.json.<unique>.tmp` | A change in progress. Leftovers older than an hour are removed |
 

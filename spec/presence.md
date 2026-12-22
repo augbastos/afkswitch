@@ -48,6 +48,7 @@ does not share state with Windows.
 | `state.json.lock.break` | Held for milliseconds by the one writer that removes a dead lock |
 | `present` | Empty. Exists exactly while the state says `available` |
 | `sessions/<session id>` | The transcript path of one interactive Claude Code session. Not part of the protocol. Only a file named as a session id (a UUID) is ever removed there |
+| `declined/<session id>` | The requests the Claude Code mod declined in one session during an absence. Not part of the protocol |
 | `state.json.corrupt-<time>` | Backup of a file that was replaced |
 
 ## The state file

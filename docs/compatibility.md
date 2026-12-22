@@ -55,6 +55,9 @@ Live on Windows, Claude Code 2.1.346, interactive sessions in a terminal:
   alone with the option on and away: an AskUserQuestion prompt, auto mode, an allowed tool,
   a user's own PermissionRequest hook that allowed, and a deny rule. AFKSwitch approved
   nothing in any case.
+- With `declineWhileAway` on, three requests declined in one interactive session were listed by
+  `/back` in another, by tool, and the list was then removed. A local stand-in for the model
+  asked for the tools.
 - A project skill named `afk` answered `/afk`; the switch showed the warning and still
   worked.
 

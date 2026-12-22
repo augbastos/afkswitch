@@ -23,6 +23,7 @@ type Session = {
   owned: Set<string>                 // command names the host let us register
   streak: Map<string, number>        // declines in a row, per conversation
   chain: Promise<void>
+  kept: Promise<void>                // writes of this session's declines, one at a time
   warnings: Set<string>
   pending: boolean
   failed: string | null
@@ -182,10 +183,46 @@ async function overview($: EngineInterface, s: Session, since: number): Promise<
   return summarize(agents, seen, gone, s.id, since, Date.now())
 }
 
+/** One line per decline, for /back: the tool's name. Never what the tool was asked to do. */
+function keepDecline($: EngineInterface, s: Session, tool: string): Promise<void> {
+  const file = `${s.dir}/declined/${s.id}`
+  s.kept = s.kept.then(async () => {
+    let before = ''
+    try { before = await $.fs.read(file) } catch (err) {
+      if (await $.fs.exists(file)) throw err   // refused for a moment: lose this one, not the list
+    }
+    await $.fs.write(file, `${before}${tool}\n`)
+  }).catch(() => undefined)   // the decline stands; /back just cannot list it
+  return s.kept
+}
+
+/** The summary line for what was declined, in every session, and not shown yet. Each file is read once and removed. */
+async function declines($: EngineInterface, s: Session, others: Agent[]): Promise<string> {
+  const told: string[] = []
+  let total = 0
+  try {
+    for (const entry of await $.fs.list(`${s.dir}/declined`)) {
+      if (!SESSION_ID.test(entry.name)) continue
+      const file = `${s.dir}/declined/${entry.name}`
+      const tools = new Map<string, number>()
+      try {
+        for (const tool of (await $.fs.read(file)).split('\n').filter(Boolean)) {
+          tools.set(tool, (tools.get(tool) ?? 0) + 1)
+          total++
+        }
+        await $.fs.remove(file)
+      } catch { /* the next /back shows it, again if only the remove failed */ }
+      const name = entry.name === s.id ? 'this session' : others.find(a => a.sessionId === entry.name)?.name || entry.name.slice(0, 8)
+      if (tools.size) told.push(`${name} (${[...tools].map(([tool, n]) => `${tool} ${n}`).join(', ')})`)
+    }
+  } catch { /* nothing was ever declined */ }
+  return total ? `\n  Requests declined (${total}): ${told.join(', ')}` : ''
+}
+
 /** Switches to "back" and builds the return summary: `head` is safe for the model, `body` is for the person. */
-async function welcome($: EngineInterface, s: Session): Promise<{ out: Outcome; head: string; body: string; view: Summary | null }> {
+async function welcome($: EngineInterface, s: Session): Promise<{ out: Outcome; head: string; body: string; view: Summary | null; news: boolean }> {
   const out = await switchTo($, s, 'back', null)
-  if (!out.ok) return { out, head: `not switched: ${out.error}`, body: '', view: null }
+  if (!out.ok) return { out, head: `not switched: ${out.error}`, body: '', view: null, news: false }
   const away = out.previous?.status === 'afk' ? Date.parse(out.previous.since) : null
   // Already back (a click, then /back ask; or /back ask N, then --yes): the window is still the last absence,
   // while the state is the return from it and that return is recent. Later, it is the time since the return.
@@ -194,11 +231,13 @@ async function welcome($: EngineInterface, s: Session): Promise<{ out: Outcome; 
     ? s.awaySince.since : null
   let view: Summary | null = null
   try { view = await overview($, s, away ?? last ?? returned) } catch { /* saved: the list is extra */ }
+  const declined = await declines($, s, view?.others ?? [])
   return {
     out,
     head: away === null ? 'you were not away' : `back after ${duration(Date.now() - away)}`,
-    body: view ? view.text : '  The session list is not available here (`claude agents` did not run).',
+    body: (view ? view.text : '  The session list is not available here (`claude agents` did not run).') + declined,
     view,
+    news: out.changed || declined !== '',
   }
 }
 
@@ -302,7 +341,7 @@ export const register: Register = (on, options) => {
   const decorated = options.decorations === true
   const s: Session = {
     dir: null, ready: false, id: '', transcript: '', poll: undefined, watched: false, interactive: false, read: { kind: 'missing' }, awaySince: null, stamp: '', seen: '', lastMain: undefined,
-    byAgent: new Map(), owned: new Set(), streak: new Map(), chain: Promise.resolve(), warnings: new Set(),
+    byAgent: new Map(), owned: new Set(), streak: new Map(), chain: Promise.resolve(), kept: Promise.resolve(), warnings: new Set(),
     pending: false, failed: null, onboarding: false, report: null,
   }
 
@@ -420,6 +459,7 @@ export const register: Register = (on, options) => {
       // Twenty declines with no tool finished in between: stop, and let the request wait for the person.
       if (declined >= DECLINE_LIMIT) return below
       s.streak.set(who, declined + 1)
+      await keepDecline($, s, e.tool_name)
       return { ...below, decision: { behavior: 'deny', message: DECLINED } }
     } catch { return below }
   })
@@ -494,7 +534,7 @@ export const register: Register = (on, options) => {
             const back = await welcome($, s)
             out = back.out
             // Saved by now: a summary that cannot be drawn must not turn the press red.
-            if (out.ok && out.changed) try { show($, `${back.head}\n${back.body}`) } catch { /* the switch shows it */ }
+            if (back.news) try { show($, `${back.head}\n${back.body}`) } catch { /* the switch shows it */ }
           }
           if (!out.ok) s.failed = out.error
           else if (out.warning) try { show($, out.warning) } catch { /* saved; the switch shows the state */ }

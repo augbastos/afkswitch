@@ -60,6 +60,8 @@ Code 2.1.333 or later and no Python.
   call's live output and Code Mode's wait for a stopped result. An agent in the
   middle of a turn learns of a change from one stat of the state file at the end of each batch
   of tool calls.
+- With `declineWhileAway` on, the return summary lists what was declined while you were away,
+  by session and tool. Only the tool's name is kept, on this machine, until you return.
 - `declineWhileAway` registers its hooks only when it is on. It declines at once while you
   are away in an interactive session, which includes a request you would have approved from
   Remote Control. The count of 20 declines is read and updated with no wait in between, so

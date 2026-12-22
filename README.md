@@ -95,7 +95,8 @@ would otherwise have approved from Remote Control. It never approves anything. I
 leaves alone AskUserQuestion and plan-mode prompts, sessions with no person at them (`-p`,
 SDK) and any request another hook already decided. After 20 declines in a row with no tool
 that ran in between, it stops and the native prompt waits. The count starts again when your
-presence changes.
+presence changes. When you return, the summary lists what was declined, by session and tool:
+`Requests declined (3): web (Bash 2, Edit 1)`.
 
 Where an organization's policy keeps user mods from running `classic.*` hooks, this option
 does nothing (not checked live). Claude Code's own `permissions.denyInsteadOfPrompting`

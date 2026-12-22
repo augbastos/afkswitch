@@ -44,7 +44,8 @@ type World = {
   hooks: unknown               // the user's settings hooks
   broken: boolean              // every read of the world throws
   unreadable: boolean          // the state file is there, and reading it is refused
-  readOnly: boolean            // a temporary file cannot be written
+  locked: string               // one more file that refuses to be read
+  readOnly: boolean            // a temporary file, or a list of declines, cannot be written
   below: object                // what the host answers a permission request
   dropped: boolean             // the host drops a submitted prompt
   noPresent: boolean           // the present file cannot be written or removed
@@ -59,7 +60,7 @@ const world = (on: On, raw: string | null = null): World => {
   let version = 0
   const w: World = {
     files: new Map(), touched: [], session: mock.session(on), clock: mock.clock(on), cut: 0, agents: AGENTS, logs: [], prompts: [], runs: 0,
-    taken: new Set(), hooks: undefined, broken: false, unreadable: false, readOnly: false, below: {}, dropped: false, noPresent: false, mtimes: new Map(), transcript: '/transcripts/self.jsonl',
+    taken: new Set(), hooks: undefined, broken: false, unreadable: false, locked: '', readOnly: false, below: {}, dropped: false, noPresent: false, mtimes: new Map(), transcript: '/transcripts/self.jsonl',
     put: (path, text) => { version++; if (text === null) w.files.delete(path); else w.files.set(path, text) },
     rows: agentId => w.session.appended().filter(r => r.agentId === agentId && r.message.name === ROW)
       .map(r => ({ text: (r.message.content[0] as unknown as { text: string }).text, data: r.message.data })),
@@ -69,7 +70,7 @@ const world = (on: On, raw: string | null = null): World => {
   mock.env(on, { AFKSWITCH_STATE_DIR: DIR })
   on('fs.read', ($, e) => {
     if (at(e.path).endsWith('/.claude-plugin/plugin.json')) return { value: '{"version":"1.2.3"}' }
-    if (w.broken || (w.unreadable && at(e.path) === STATE)) throw new Error('synthetic')
+    if (w.broken || (w.unreadable && at(e.path) === STATE) || at(e.path) === w.locked) throw new Error('synthetic')
     return w.files.has(at(e.path)) ? { value: w.files.get(at(e.path)) as string } : { deny: 'missing' }
   })
   on('fs.exists', ($, e) => ({ value: w.files.has(at(e.path)) || [...w.files.keys()].some(p => p.startsWith(`${at(e.path)}/`)) }))
@@ -83,7 +84,7 @@ const world = (on: On, raw: string | null = null): World => {
     .map(p => ({ name: p.slice(at(e.path).length + 1), kind: 'file' as const, size: 0, mtimeMs: Date.now(), isLink: false })) }))
   on('fs.write', ($, e) => {
     w.touched.push(at(e.path))
-    if (w.readOnly && at(e.path).endsWith('.tmp')) return { deny: 'synthetic' }
+    if (w.readOnly && /\.tmp$|\/declined\//.test(at(e.path))) return { deny: 'synthetic' }
     if (w.noPresent && at(e.path) === PRESENT) return { deny: 'synthetic' }
     if (e.ifVersion === 0 && w.files.has(at(e.path))) return { value: { isSet: false, version: 1 } }
     w.put(at(e.path), e.text)
@@ -693,6 +694,85 @@ test('with the option on, requests arriving together cannot pass the limit', dec
   await start($)
   const answers = await Promise.all(Array.from({ length: 30 }, () => ask($)))
   expect(answers.filter(a => (a as { decision?: unknown }).decision !== undefined)).toHaveLength(20)
+})
+
+// Declines are kept per session under its id, and only files named as one are read or removed.
+const OWN = '00000000-0000-4000-8000-0000000000f1'
+const opened = ($: Engine) => $.classic.SessionStart({ session_id: OWN, transcript_path: '/transcripts/own.jsonl', source: 'startup' } as never)
+const summary = async ($: Engine, w: World): Promise<string> => {
+  w.logs.length = 0
+  await $.command.run({ command: 'back', args: '' } as never)
+  await w.clock.advance(1)
+  return w.logs.join('\n')
+}
+
+test('/back says once what was declined while away, per session', declining, async ($, on) => {
+  const w = world(on, state('afk', 2))
+  w.agents = [{ sessionId: OWN, name: 'me', status: 'busy' }, { sessionId: BUSY, name: 'Lucky Cat', status: 'busy' }]
+  // Another session's declines, and a file that is not AFKSwitch's.
+  w.files.set(`${DIR}/declined/${BUSY}`, 'Bash\nBash\n')
+  w.files.set(`${DIR}/declined/notes.txt`, 'mine')
+  await start($)
+  await opened($)
+  await ask($)
+  await ask($, 'Edit')
+  await ask($, 'AskUserQuestion')   // reaches the person: not a decline
+  expect(w.files.get(`${DIR}/declined/${OWN}`)).toBe('Bash\nEdit\n')
+  const first = await summary($, w)
+  expect(first).toContain('Requests declined (4): ')
+  expect(first).toContain('Lucky Cat (Bash 2)')
+  expect(first).toContain('this session (Bash 1, Edit 1)')
+  expect([...w.files.keys()].filter(f => f.startsWith(`${DIR}/declined/`))).toEqual([`${DIR}/declined/notes.txt`])
+  expect(await summary($, w)).not.toContain('declined')
+})
+
+test('the declines are shown even when the session list is not available, and by a press too', declining, async ($, on) => {
+  const w = world(on, state('afk', 2))
+  w.agents = 'broken'
+  w.files.set(`${DIR}/declined/${GONE}`, 'WebFetch\n')
+  await start($)
+  const ui = await mount($)
+  await ui.press({ key: 'afkswitch-toggle' })
+  const log = w.logs.join('\n')
+  expect(log).toContain('The session list is not available here')
+  expect(log).toContain('Requests declined (1): 00000000 (WebFetch 1)')
+})
+
+test('declines are shown even when something else already ended the absence: by /back, and by a press on a stale switch', declining, async ($, on) => {
+  const w = world(on, state('afk', 2))
+  await start($)
+  const ui = await mount($)
+  for (const [generation, back] of [[3, () => ui.press({ key: 'afkswitch-toggle' })], [4, () => summary($, w)]] as const) {
+    w.files.set(`${DIR}/declined/${GONE}`, 'WebFetch\n')
+    w.put(STATE, state('available', generation))   // the CLI's back, which does not show them
+    w.logs.length = 0
+    await back()
+    expect(w.logs.join('\n')).toContain('Requests declined (1)')
+    expect(w.files.has(`${DIR}/declined/${GONE}`)).toBe(false)
+  }
+})
+
+test('a list of declines that cannot be read for a moment is not started again', declining, async ($, on) => {
+  const w = world(on, state('afk', 2))
+  await start($)
+  await opened($)
+  await ask($)
+  await ask($)
+  w.locked = `${DIR}/declined/${OWN}`
+  expect(await ask($)).toMatchObject({ decision: { behavior: 'deny' } })
+  w.locked = ''
+  await ask($)
+  expect(w.files.get(`${DIR}/declined/${OWN}`)).toBe('Bash\nBash\nBash\n')
+})
+
+test('declines arriving together are all kept, and one that cannot be kept is still a decline', declining, async ($, on) => {
+  const w = world(on, state('afk', 2))
+  await start($)
+  await opened($)
+  await Promise.all(Array.from({ length: 10 }, () => ask($)))
+  expect(w.files.get(`${DIR}/declined/${OWN}`)?.split('\n')).toHaveLength(11)
+  w.readOnly = true
+  expect(await ask($)).toMatchObject({ decision: { behavior: 'deny' } })
 })
 
 test('with the option on, a new absence starts the count of declines afresh', declining, async ($, on) => {
