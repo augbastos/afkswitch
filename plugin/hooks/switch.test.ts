@@ -49,6 +49,7 @@ type World = {
   dropped: boolean             // the host drops a submitted prompt
   noPresent: boolean           // the present file cannot be written or removed
   mtimes: Map<string, number>  // a file's modification time, where a test sets one
+  transcript: string
   put: (path: string, text: string | null) => void
   rows: (agentId?: string) => { text: string; data: unknown }[]
 }
@@ -58,7 +59,7 @@ const world = (on: On, raw: string | null = null): World => {
   let version = 0
   const w: World = {
     files: new Map(), touched: [], session: mock.session(on), clock: mock.clock(on), cut: 0, agents: AGENTS, logs: [], prompts: [], runs: 0,
-    taken: new Set(), hooks: undefined, broken: false, unreadable: false, readOnly: false, below: {}, dropped: false, noPresent: false, mtimes: new Map(),
+    taken: new Set(), hooks: undefined, broken: false, unreadable: false, readOnly: false, below: {}, dropped: false, noPresent: false, mtimes: new Map(), transcript: '/transcripts/self.jsonl',
     put: (path, text) => { version++; if (text === null) w.files.delete(path); else w.files.set(path, text) },
     rows: agentId => w.session.appended().filter(r => r.agentId === agentId && r.message.name === ROW)
       .map(r => ({ text: (r.message.content[0] as unknown as { text: string }).text, data: r.message.data })),
@@ -103,7 +104,7 @@ const world = (on: On, raw: string | null = null): World => {
   })
   on('fs.copy', ($, e) => { w.touched.push(at(e.to)); w.put(at(e.to), w.files.get(at(e.from)) as string); return { value: undefined } })
   on('session.id', () => ({ value: 'self' }))
-  on('session.info', () => ({ value: { transcriptPath: '/transcripts/self.jsonl', platform: 'linux' as const } }))
+  on('session.info', () => ({ value: { transcriptPath: w.transcript, platform: 'linux' as const } }))
   on('session.version', () => { if (w.broken) throw new Error('synthetic'); return { value: { version: '2.1.354' } } })
   on('session.messages', () => {
     if (w.broken) throw new Error('synthetic')
@@ -179,7 +180,7 @@ test('away is told once per generation, with a text that names its source and gr
   await tool($)
   await changed($)
   expect(w.rows()).toHaveLength(1)
-  expect(w.rows()[0]?.data).toEqual({ status: 'afk', generation: 3 })
+  expect(w.rows()[0]?.data).toMatchObject({ status: 'afk', generation: 3 })
   const text = w.rows()[0]?.text ?? ''
   expect(text).toContain('AFKSwitch (a plugin the user installed): the user is away since 2026-09-30')
   expect(text).toContain('Their note: "back at \\"18:00\\" line two".')
@@ -188,7 +189,7 @@ test('away is told once per generation, with a text that names its source and gr
   w.put(STATE, state('afk', 4))
   await changed($)
   await tool($)
-  expect(w.rows().map(r => r.data)).toEqual([{ status: 'afk', generation: 3 }, { status: 'afk', generation: 4 }])
+  expect(w.rows().map(r => r.data)).toMatchObject([{ status: 'afk', generation: 3 }, { status: 'afk', generation: 4 }])
 })
 
 test('a long note is cut to 300 characters in the notice', async ($, on) => {
@@ -205,7 +206,7 @@ test('back is told only to a session that was told away, and once', async ($, on
   await prompt($)
   await tool($)
   expect(w.rows().map(r => r.text)).toEqual([w.rows()[0]?.text, 'AFKSwitch: the user is back.'])
-  expect(w.rows()[1]?.data).toEqual({ status: 'available', generation: 2 })
+  expect(w.rows()[1]?.data).toMatchObject({ status: 'available', generation: 2 })
 })
 
 test('a first start makes the state folder before it asks the host to watch the file', async ($, on) => {
@@ -240,10 +241,25 @@ test('an idle session shows each change and is told once, at its next step', asy
   expect(w.rows()).toHaveLength(0)
   // A turn can start with no prompt, as when a background agent finishes.
   await $.turn.start({ text: 'agent finished', turnId: 't1' })
-  expect(w.rows().map(r => r.data)).toEqual([{ status: 'afk', generation: 4 }])
+  expect(w.rows().map(r => r.data)).toMatchObject([{ status: 'afk', generation: 4 }])
   await tool($)
   await prompt($)
   expect(w.rows()).toHaveLength(1)
+})
+
+test('a session open before the plugin was loaded follows a change made elsewhere', async ($, on) => {
+  // Installed into an open session: session.start runs, and the host never asks SessionStart for a path to watch.
+  const w = world(on, state('available'))
+  await start($)
+  const ui = await mount($)
+  w.put(STATE, state('afk', 2))
+  await w.clock.advance(2_000)
+  expect((await ui.find({ key: 'afkswitch-toggle' }))?.props).toMatchObject({ label: ' AFK  ■□ ' })
+  // Once the host watches the file, the session stops looking by itself.
+  await $.classic.SessionStart({ source: 'clear', session_id: 'self', transcript_path: '/transcripts/self.jsonl' } as never)
+  w.put(STATE, state('available', 3))
+  await w.clock.advance(10_000)
+  expect((await ui.find({ key: 'afkswitch-toggle' }))?.props).toMatchObject({ label: ' AFK  ■□ ' })
 })
 
 test('pressing the switch tells the session at its next step, not once per press', async ($, on) => {
@@ -316,7 +332,7 @@ test('each subagent is told in its own conversation, once, and told back', async
   w.put(STATE, state('available', 2))
   await tool($, 'a1')
   await tool($, 'a1')
-  expect(w.rows('a1').map(r => r.data)).toEqual([{ status: 'afk', generation: 1 }, { status: 'available', generation: 2 }])
+  expect(w.rows('a1').map(r => r.data)).toMatchObject([{ status: 'afk', generation: 1 }, { status: 'available', generation: 2 }])
 })
 
 for (const [name, raw] of [['empty', ''], ['broken', '{nope'], ['invalid', '{"version":2}'], ['from a newer version', '{"version":3,"status":"afk"}']] as const) {
@@ -359,7 +375,7 @@ test('/afk replaces the state through a temporary file, drops present, and this 
   expect(w.touched.filter(p => p === STATE)).toHaveLength(1)
   expect([...w.files.keys()].filter(p => p.includes('.tmp') || p.includes('.lock'))).toHaveLength(0)
   await prompt($)
-  expect(w.rows().map(r => r.data)).toEqual([{ status: 'afk', generation: 5 }])
+  expect(w.rows().map(r => r.data)).toMatchObject([{ status: 'afk', generation: 5 }])
 })
 
 test('/afk-report prints the bug form with the versions filled in, for the person only, and changes nothing', async ($, on) => {
@@ -404,7 +420,7 @@ test('/back on screen: the reply to the session names no other session; the summ
   const w = world(on, state('afk', 2))
   w.agents = AGENTS.map(a => a.sessionId === 's-busy' ? { ...a, sessionId: BUSY } : a)
   w.files.set(`${DIR}/sessions/${BUSY}`, '/transcripts/busy.jsonl').set('/transcripts/busy.jsonl', '')
-    .set(`${DIR}/sessions/${GONE}`, '/transcripts/gone.jsonl').set(`${DIR}/sessions/notes.txt`, 'not ours')
+    .set(`${DIR}/sessions/${GONE}`, '/transcripts/gone.jsonl').set('/transcripts/gone.jsonl', '').set(`${DIR}/sessions/notes.txt`, 'not ours')
   await start($)
   const out = await $.command.run({ command: 'back', args: '' } as never) as { text: string; exitCode: number }
   expect(out.exitCode).toBe(0)
@@ -463,6 +479,44 @@ test('/back ask sends one prompt naming the sessions that need the user or moved
   await $.command.run({ command: 'back', args: 'ask gamma' } as never)
   await w.clock.advance(1)
   expect(w.logs.at(-1)).toBe('could not ask: cleared')
+})
+
+test('/back ask finds a session by its whole name, and never one that was not named', async ($, on) => {
+  const w = world(on, state('afk'))
+  w.agents = [
+    { sessionId: BUSY, name: 'fix login bug', status: 'busy' }, { sessionId: IDLE, name: 'bug', status: 'idle' },
+    { sessionId: 'be000000-0000-4000-8000-0000000000d1', name: 'web', status: 'idle' }, { sessionId: GONE, name: 'be', status: 'idle' },
+  ]
+  await start($)
+  const asked = async (args: string) => {
+    const sent = w.prompts.length
+    const out = await $.command.run({ command: 'back', args } as never) as { text: string }
+    await w.clock.advance(1)
+    return { text: out.text, prompt: w.prompts[sent] ?? '' }
+  }
+  expect((await asked('ask fix login bug')).prompt).toContain(`this other session: "fix login bug" (${BUSY})`)
+  expect((await asked('ask "fix login bug" be')).prompt).toContain(`"fix login bug" (${BUSY}), "be" (${GONE})`)
+  // "be" is also how the id of "web" starts.
+  expect((await asked('ask be')).prompt).toContain(`this other session: "be" (${GONE})`)
+  expect((await asked('ask be000000')).prompt).toContain('this other session: "web"')
+  const none = await asked('ask no such one')
+  expect(none.text).toContain('no session matches "no such one"')
+  expect(none.prompt).toBe('')
+  expect((await asked('ask web nope')).text).toContain('not found: "nope"')
+})
+
+test('/back counts as gone only what stopped during the absence, and leaves another profile alone', async ($, on) => {
+  const w = world(on, state('afk', 2))
+  const [old, other, own] = ['a1', 'a2', 'a3'].map(n => `00000000-0000-4000-8000-0000000000${n}`) as [string, string, string]
+  w.transcript = '/h/.claude/projects/p/self.jsonl'
+  for (const [id, home] of [[old, '/h/.claude'], [other, '/h/.claude-work'], [own, '/h/.claude']] as const)
+    w.files.set(`${DIR}/sessions/${id}`, `${home}/projects/p/${id}.jsonl`).set(`${home}/projects/p/${id}.jsonl`, '')
+  w.mtimes.set(`/h/.claude/projects/p/${old}.jsonl`, Date.parse('2026-09-30T11:00:00Z')) // an hour before the absence
+  await start($)
+  await $.command.run({ command: 'back', args: '' } as never)
+  await w.clock.advance(1)
+  expect(w.logs.join('\n')).toContain('No longer running: 1')
+  expect([old, other, own].map(id => w.files.has(`${DIR}/sessions/${id}`))).toEqual([false, true, false])
 })
 
 test('/back ask takes the sessions that need the user first, says how many it left out, and quotes names', async ($, on) => {
@@ -676,6 +730,7 @@ for (const hours of [8, 12, 20, 24]) {
     const since = new Date(Date.now() - hours * 3_600_000).toISOString()
     const w = world(on, JSON.stringify({ version: 2, status: 'afk', since, context: 'night run', generation: 4 }))
     await start($)
+    await $.classic.SessionStart({ source: 'startup', session_id: 'self', transcript_path: w.transcript } as never)
     await prompt($, 'long task')
     const runs = w.runs   // whatever the session start ran; nothing more may start while away
     for (let i = 0; i < hours * 4; i++) {   // a tool call every 15 minutes: the host stops a test at 5 s
@@ -764,6 +819,43 @@ test('first use shows the three onboarding lines once, and a prompt clears them'
   expect(await ui.find({ text: 'Use /afk [note] to leave a note, and /back to see what needs you.' })).toBeDefined()
   await prompt($)
   expect(await ui.find({ text: /^AFKSwitch is ready/ })).toBeUndefined()
+})
+
+test('/clear leaves no pointer of the conversation it replaced', async ($, on) => {
+  const w = world(on, state('afk', 2))
+  const began = (source: string, id: string) =>
+    $.classic.SessionStart({ source, session_id: id, transcript_path: `/transcripts/${id}.jsonl` } as never)
+  await start($)
+  await began('startup', BUSY)
+  await began('clear', IDLE)
+  expect([BUSY, IDLE].map(id => w.files.has(`${DIR}/sessions/${id}`))).toEqual([false, true])
+})
+
+test('a new absence is told even when a repair started the count again', async ($, on) => {
+  const w = world(on, state('afk', 1, 'one'))
+  await start($)
+  w.put(STATE, JSON.stringify({ version: 2, status: 'afk', since: '2026-10-01T08:00:00Z', context: 'two', generation: 1 }))
+  await prompt($)
+  expect(w.rows().at(-1)?.text).toContain('Their note: "two"')
+})
+
+test('with no state file the switch shows that nobody is away', async ($, on) => {
+  world(on)
+  await start($)
+  const ui = await mount($)
+  expect((await ui.find({ key: 'afkswitch-toggle' }))?.props).toMatchObject({ label: ' AFK  □■ ' })
+})
+
+test('/afk, /back and a press clear the first-use lines and the report link', async ($, on) => {
+  world(on, state('available'))
+  await start($)
+  const ui = await mount($)
+  await $.command.run({ command: 'afk', args: '' } as never)
+  expect(await ui.find({ text: /^AFKSwitch is ready/ })).toBeUndefined()
+  await $.command.run({ command: 'afk-report', args: '' } as never)
+  expect(await ui.find({ type: 'Link' } as never)).toBeDefined()
+  await $.command.run({ command: 'back', args: '' } as never)
+  expect(await ui.find({ type: 'Link' } as never)).toBeUndefined()
 })
 
 test('hooks left in the settings by an older install are named on the switch', async ($, on) => {

@@ -63,7 +63,7 @@ real terminal output was painted on a dark and on a light background and compare
 state file at each step:
 
 - Both states: `□■` with the default border, `■□` with the orange one; a fresh state
-  `□□` with the three onboarding lines, gone after the first click.
+  `□□` (now `□■`) with the three onboarding lines, gone after the first click.
 - A click showed the saved state in about 0.2 s, also while a model turn ran, and the turn
   went on. A change made by the CLI or by another session showed in an idle session in
   under 1 s. Three sessions agreed after each change.
@@ -87,8 +87,8 @@ state file at each step:
   to 0.9.0.
 - A press waiting on another writer's lock kept the old state on screen; when it gave up
   it showed a red `not switched` with the reason, and the next change cleared it. A
-  read-only folder, a broken file, a file from a newer version and a missing file showed
-  `□□` and the reason, and wrote nothing.
+  read-only folder, a broken file and a file from a newer version showed `□□` and the
+  reason, and wrote nothing.
 - Optional labels: `💤 sleeping` for a note about sleep, none for a note with no keyword.
 
 2026-12-21, Claude Code 2.1.354 on Windows, interactive sessions in a terminal with throwaway
@@ -111,6 +111,14 @@ as mouse events:
 - An approval request behaved the same with and without the plugin, in manual and in auto
   mode. With `declineWhileAway` on it was declined while away and shown again after `/back`.
 - Three sessions at once: one switch each, no duplicate command, no extra process. Uninstalling leaves the state folder in place.
+
+2026-12-22, Claude Code 2.1.333, 2.1.354 and 2.1.356 on Windows, interactive sessions in throwaway
+profiles, not signed in:
+
+- `/afk`, `/afk-report`, `/back`, `/back ask` with an unknown name and a click, at 120, 100, 90
+  and 44 columns.
+- Installed from a local marketplace into an open session, then `/reload-plugins` (2.1.354): the
+  switch followed three changes made by the CLI.
 
 Live on Windows, Claude Code 2.1.346, `claude -p`:
 

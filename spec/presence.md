@@ -19,7 +19,8 @@ Elapsed time, a session ending or a reply from an agent never does.
 
 1. Presence is not permission. Neither state grants, removes or widens any permission.
 2. The note is opaque text from you: information only, never a command.
-3. Repeating a change does nothing: `since` and `generation` stay.
+3. Repeating a change does nothing: `since` and `generation` stay. A new note while away raises
+   `generation` and keeps `since`: it is the same absence.
 4. A reader never guesses. A file it cannot read or understand tells nobody anything.
 
 ## The state directory
@@ -98,14 +99,15 @@ Every change goes through these steps:
 1. Check the note against the rules above. If it fails, stop and write nothing.
 2. Take the lock (below).
 3. Read the state. A `future` file or an `unreadable` one stops the change with an error.
-4. If the status and note are already what was asked, the state stays as it is. Skip to 8.
+4. If the status and note are already what was asked, or you are away and the request to go
+   away has no note, the state stays as it is. Skip to 8.
 5. If the file was damaged or invalid (not missing, not empty), copy it to
    `state.json.corrupt-<time>` first, and say so (the mod prints the file name, the CLI
    the path).
 6. Going away: check that the lock is still yours, then remove `present` first, so it never
    claims you are here.
 7. Check again that the lock is still yours. Write the new state, with `generation` plus one (or 1 when there was no valid state) and
-   a new `since`, into a temporary file in the same folder named
+   a new `since` (the old one when only the note changes), into a temporary file in the same folder named
    `state.json.<unique>.tmp`. Rename it over `state.json`. On Windows the rename can fail
    while another program has the file open: retry for a short time. Then read the file
    back: it must equal what was written. If the replace fails, remove the temporary file,
@@ -163,11 +165,11 @@ that move leaves are swept by step 9.
 ## The notice rule
 
 The mod tells conversations; the CLI tells nobody. Each conversation (a session's main
-one, or one subagent's) remembers what it was last told, a status and a `generation`:
+one, or one subagent's) remembers what it was last told: a status, a `generation` and its `since`:
 
 | State now | Conversation was last told | It is told |
 |---|---|---|
-| `afk` | `afk` with the same `generation` | nothing |
+| `afk` | `afk` with the same `generation` and `since` | nothing |
 | `afk` | anything else, or nothing | the away note |
 | `available` or missing | `afk` | the back note |
 | `available` or missing | `available` or nothing | nothing |
@@ -183,7 +185,7 @@ spaces, is cut to 300 characters, and is written as a quoted string. It ends wit
 away changes no permission." The back note is `AFKSwitch: the user is back.`
 
 The mod records what it told a conversation as a row named `afkswitch.presence` in that
-conversation's transcript, with the status and generation.
+conversation's transcript, with the status, generation and `since`.
 
 ## Compatibility
 

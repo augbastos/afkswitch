@@ -349,3 +349,26 @@ def test_an_edited_skill_is_moved_aside_on_uninstall_never_deleted(env):
     assert len(kept) == 1 and kept[0].read_text().endswith("My own note.\n")
     # Outside the skills folder, so the host does not load a second /afk.
     assert not any(p.name.startswith("afkswitch-backup") for p in (home / ".agents/skills").iterdir())
+
+
+def test_installing_again_keeps_an_edited_skill_aside(env):
+    home = env / "home"
+    seed(home)
+    assert run(env, "--yes", "--host", "codex") == 0
+    skill = home / ".agents/skills/afk/SKILL.md"
+    original = skill.read_text()
+    skill.write_text(original + "\nMy own note.\n")
+    assert run(env, "--yes", "--host", "codex") == 0
+    assert skill.read_text() == original
+    kept = list(home.glob(".agents/afkswitch-backup-*/skills/*/SKILL.md"))
+    assert len(kept) == 1 and kept[0].read_text().endswith("My own note.\n")
+
+
+def test_uninstalling_one_host_keeps_the_skills_another_still_uses(env):
+    home = env / "home"
+    seed(home)
+    assert run(env, "--yes", "--host", "codex,cursor") == 0
+    assert run(env, "--uninstall", "--yes", "--host", "codex") == 0
+    assert (home / ".agents/skills/afk/SKILL.md").is_file()
+    assert run(env, "--uninstall", "--yes", "--host", "cursor") == 0
+    assert not (home / ".agents/skills/afk").exists()

@@ -1,7 +1,7 @@
 // AFKSwitch for Claude Code: the /afk, /back and /afk-report commands, the switch above the prompt,
 // and one short note to each conversation when the user's presence changes.
 // Presence is never permission: nothing here approves anything or edits a setting.
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, Timer } from 'claude-code'
 import { clock, due, duration, narrow, noticeText, readState, stateDir, summarize, transition } from './presence'
 import type { Agent, Outcome, Read, Row, Summary } from './presence'
 import { decoration } from './decorations'
@@ -10,6 +10,9 @@ type Session = {
   dir: string | null
   ready: boolean
   id: string
+  transcript: string
+  poll: Timer | undefined            // looks at the state file while the host does not watch it
+  watched: boolean
   interactive: boolean
   read: Read
   awaySince: { since: number; generation: number } | null  // the last absence this session saw: /back ask after a /back
@@ -82,7 +85,7 @@ async function lastRow($: EngineInterface): Promise<Row | null> {
   if (!Array.isArray(rows)) return null
   const data = rows[rows.length - 1]?.data as Partial<Row> | undefined
   return data && (data.status === 'afk' || data.status === 'available') && typeof data.generation === 'number'
-    ? { status: data.status, generation: data.generation } : null
+    ? { status: data.status, generation: data.generation, since: data.since } : null
 }
 
 /** Tells one conversation (the main one, or a subagent's) what it does not know yet. */
@@ -92,7 +95,7 @@ async function tell($: EngineInterface, s: Session, agentId: string | undefined)
   const what = due(read, agentId ? s.byAgent.get(agentId) ?? null : s.lastMain ?? null)
   if (what === null) return
   const state = read.kind === 'ok' ? read.state : null
-  const row: Row = { status: what === 'away' ? 'afk' : 'available', generation: state?.generation ?? 0 }
+  const row: Row = { status: what === 'away' ? 'afk' : 'available', generation: state?.generation ?? 0, since: state?.since }
   try {
     const answer = await $.session.append({
       // The host only stores a row whose name is spelled out in this call.
@@ -118,6 +121,8 @@ function sync($: EngineInterface, s: Session, agentId?: string): Promise<void> {
 }
 
 async function switchTo($: EngineInterface, s: Session, command: 'afk' | 'back', note: string | null): Promise<Outcome> {
+  s.onboarding = false
+  s.report = null
   await refresh($, s)
   const out: Outcome = s.dir === null
     ? { ok: false, error: (await $.env.get('AFKSWITCH_STATE_DIR')) ? 'AFKSWITCH_STATE_DIR must be an absolute path to a folder'
@@ -136,6 +141,9 @@ const kept = (out: Outcome): string =>
   + (out.ok && out.warning ? `\n${out.warning}` : '')
 
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** The configuration folder a transcript belongs to. */
+const profile = (transcript: string): string => /^(.*)[\\/]projects[\\/]/.exec(transcript)?.[1] ?? ''
 
 /** The host's own session list, grouped. No model turn, and nothing is sent to any session. */
 async function overview($: EngineInterface, s: Session, since: number): Promise<Summary | null> {
@@ -158,10 +166,17 @@ async function overview($: EngineInterface, s: Session, since: number): Promise<
       const pointer = `${s.dir}/sessions/${entry.name}`
       // Only pointers AFKSwitch wrote, named by a session id: anything else in the folder is not ours to remove.
       if (entry.name === s.id || !SESSION_ID.test(entry.name)) continue
-      if (!live.has(entry.name)) {
-        gone++
-        try { await $.fs.remove(pointer) } catch { /* next /back */ }
-      } else try { seen.set(entry.name, (await $.fs.stat(await $.fs.read(pointer))).mtimeMs) } catch { seen.set(entry.name, null) }
+      let transcript = '', moved: number | null = null
+      try {
+        transcript = await $.fs.read(pointer)
+        moved = (await $.fs.stat(transcript)).mtimeMs
+      } catch { /* activity unknown */ }
+      if (live.has(entry.name)) { seen.set(entry.name, moved); continue }
+      // Another Claude Code profile (CLAUDE_CONFIG_DIR) can share this folder: its sessions are not in this list.
+      if (profile(transcript) !== profile(s.transcript)) continue
+      // One that stopped before the absence (closed, or replaced by /clear) is no news.
+      if (moved !== null && moved >= since) gone++
+      try { await $.fs.remove(pointer) } catch { /* next /back */ }
     }
   } catch { /* no session has left a pointer yet */ }
   return summarize(agents, seen, gone, s.id, since, Date.now())
@@ -187,19 +202,37 @@ async function welcome($: EngineInterface, s: Session): Promise<{ out: Outcome; 
   }
 }
 
+/** The sessions a person named. A name can hold spaces: the whole text is one name first, then each word or
+ *  "quoted name". An exact name or id wins; the start of a session id counts from the 8 characters /back shows. */
+function named(rest: string, others: Agent[]): { targets: Agent[]; missing: string[] } {
+  const exact = (p: string): Agent[] => others.filter(a => a.name === p || a.id === p || a.sessionId === p)
+  if (exact(rest).length) return { targets: exact(rest), missing: [] }
+  const targets = new Set<Agent>(), missing: string[] = []
+  for (const [, inQuotes, word] of rest.matchAll(/"([^"]*)"|(\S+)/g)) {
+    const pick = inQuotes ?? word ?? ''
+    let found = exact(pick)
+    if (!found.length && pick.length >= 8) found = others.filter(a => a.sessionId?.startsWith(pick))
+    if (!found.length) missing.push(pick)
+    for (const a of found) targets.add(a)
+  }
+  return { targets: [...targets], missing }
+}
+
 /** `/back ask [n | all | names] [--yes]`: one turn here that sends the question with the host's own SendMessage. */
-function ask($: EngineInterface, words: string[], view: Summary | null): { text: string; exitCode: number } {
+function ask($: EngineInterface, args: string, view: Summary | null): { text: string; exitCode: number } {
   if (view === null) return { text: 'cannot ask: the session list is not available here.', exitCode: 1 }
-  const picks = words.filter(w => w !== '--yes')
-  const first = picks[0] ?? ''
-  const targets = first === 'all' ? view.others
-    : /^\d+$/.test(first) ? view.active.slice(0, Number(first))
-    : picks.length ? view.others.filter(a => picks.some(p => a.name === p || a.id === p || (a.sessionId ?? '').startsWith(p)))
-    : view.active.slice(0, ASK_LIMIT)
-  if (targets.length === 0) return { text: 'no session to ask.', exitCode: 0 }
+  const yes = /(^|\s)--yes(?=\s|$)/
+  const rest = args.replace(yes, ' ').trim()
+  const { targets, missing } = rest === '' ? { targets: view.active.slice(0, ASK_LIMIT), missing: [] }
+    : rest === 'all' ? { targets: view.others, missing: [] }
+    : /^\d+$/.test(rest) ? { targets: view.active.slice(0, Number(rest)), missing: [] }
+    : named(rest, view.others)
+  if (targets.length === 0) return { text: missing.length
+    ? `no session matches ${JSON.stringify(rest)}. Type a name as /back shows it; put each in quotes to give more than one.`
+    : 'no session to ask.', exitCode: 0 }
   const cost = `1 turn here + up to ${targets.length} message${targets.length === 1 ? '' : 's'}; each target session may hold or refuse the message under its own settings, and a reply costs that session a turn`
-  if (targets.length > ASK_LIMIT && !words.includes('--yes'))
-    return { text: `asking ${targets.length} sessions costs ${cost}. To go ahead: /back ask ${picks.join(' ')} --yes`, exitCode: 0 }
+  if (targets.length > ASK_LIMIT && !yes.test(args))
+    return { text: `asking ${targets.length} sessions costs ${cost}. To go ahead: /back ask ${rest} --yes`, exitCode: 0 }
   // A session's name is written by whoever started it, often a model: it goes in as a short quoted label, never as text to obey.
   const quoted = (name: string): string => JSON.stringify([...name.replace(/[\p{Cc}\p{Cf}]/gu, ' ')].slice(0, 60).join(''))
   const list = targets.map(a => `${quoted(a.name || 'unnamed')} (${/^[\w-]{1,64}$/.test(a.sessionId ?? a.id ?? '') ? a.sessionId ?? a.id : '?'})`).join(', ')
@@ -215,9 +248,10 @@ function ask($: EngineInterface, words: string[], view: Summary | null): { text:
     // A prompt the host drops (the queue was cleared, a hook refused it) resolves with `drop`; it does not reject.
     void Promise.resolve($.prompt.submit({ text })).then(r => { if (r && 'drop' in r) failed(r.drop) }, failed)
   })
-  const left = picks.length === 0 ? view.active.length - targets.length : 0
+  const left = rest === '' ? view.active.length - targets.length : 0
   return {
     text: `asking ${targets.length} session${targets.length === 1 ? '' : 's'}: ${cost}.`
+      + (missing.length ? ` not found: ${missing.map(m => JSON.stringify(m)).join(', ')}.` : '')
       + (left > 0 ? ` ${left} more not asked; for all of them: /back ask ${view.active.length} --yes` : ''),
     exitCode: 0,
   }
@@ -253,6 +287,7 @@ async function claim($: EngineInterface, s: Session): Promise<void> {
 /** The transcript's path, kept so /back can tell how long ago a session last moved: interactive sessions, and
  *  any session that finds no state folder, since this first write is what makes the folder. */
 async function point($: EngineInterface, s: Session, id: string, transcript: string | undefined): Promise<void> {
+  if (transcript) s.transcript = transcript
   if (s.dir === null || !id || !transcript) return
   try {
     const made = !(await $.fs.exists(s.dir))
@@ -266,7 +301,7 @@ export const register: Register = (on, options) => {
   const decline = options.declineWhileAway === true
   const decorated = options.decorations === true
   const s: Session = {
-    dir: null, ready: false, id: '', interactive: false, read: { kind: 'missing' }, awaySince: null, stamp: '', seen: '', lastMain: undefined,
+    dir: null, ready: false, id: '', transcript: '', poll: undefined, watched: false, interactive: false, read: { kind: 'missing' }, awaySince: null, stamp: '', seen: '', lastMain: undefined,
     byAgent: new Map(), owned: new Set(), streak: new Map(), chain: Promise.resolve(), warnings: new Set(),
     pending: false, failed: null, onboarding: false, report: null,
   }
@@ -292,6 +327,9 @@ export const register: Register = (on, options) => {
           }
         } catch { s.onboarding = false }
       }
+      // Loaded into an open session (installed, then /reload-plugins), this runs and SessionStart does not, and only
+      // SessionStart can ask the host to watch the file. Until it does, look at the file here: one stat every 2 s.
+      if (s.interactive && !s.watched) s.poll ??= $.clock.every(2_000, () => { void refresh($, s).catch(() => undefined) })
       s.lastMain = undefined
       await sync($, s)
       $.ui.invalidate('ui.render')
@@ -330,7 +368,11 @@ export const register: Register = (on, options) => {
       await refresh($, s)
       const told = s.lastMain
       if (!e.agent_id) s.lastMain = undefined  // with an agent id, only that subagent was compacted
-      if (e.session_id) s.id = e.session_id
+      if (e.session_id && e.session_id !== s.id) {
+        // /clear or a resume in this window: the conversation it left is not another session.
+        if (s.dir !== null && SESSION_ID.test(s.id)) try { await $.fs.remove(`${s.dir}/sessions/${s.id}`) } catch { /* it had none */ }
+        s.id = e.session_id
+      }
       // The host never reports a watched file whose folder was missing when this answered (seen live on 2.1.346,
       // Windows): point() makes the folder on a first start, interactive or not. Never the presence.
       await point($, s, e.session_id, e.transcript_path)
@@ -343,7 +385,10 @@ export const register: Register = (on, options) => {
         else if (row) s.byAgent.set(e.agent_id, { ...row, generation: -1 })
         await sync($, s, e.agent_id)
       }
-      return s.dir === null ? below : { ...below, watchPaths: [...(below.watchPaths ?? []), `${s.dir}/state.json`] }
+      if (s.dir === null) return below
+      s.watched = true
+      s.poll?.cancel()
+      return { ...below, watchPaths: [...(below.watchPaths ?? []), `${s.dir}/state.json`] }
     } catch { return below }
   })
 
@@ -401,7 +446,7 @@ export const register: Register = (on, options) => {
       // The summary names other sessions: on screen it goes to the person only, never into this session's context.
       // Drawn right after the command's own row, which already says "back after", so the screen reads in order.
       if (s.interactive) $.clock.after(0, () => { try { show($, body) } catch { /* the head is on screen */ } })
-      const asked = words[0] === 'ask' ? ask($, words.slice(1), view) : null
+      const asked = words[0] === 'ask' ? ask($, e.args.trim().slice(3), view) : null
       const text = [head + kept(out), ...(s.interactive ? [] : [body]), ...(asked ? [asked.text] : [])].join('\n')
       return { text, isTextDisplayOnly: true, exitCode: asked?.exitCode ?? 0 }
     } catch (err) { return { text: `not switched: ${String(err).slice(0, 200)}`, isTextDisplayOnly: true, exitCode: 1 } }
@@ -422,7 +467,7 @@ export const register: Register = (on, options) => {
     try {
       if (!s.ready) await refresh($, s)
       const status = s.read.kind === 'ok' ? s.read.state.status : s.read.kind === 'missing' ? 'missing' : null
-      const cells = status === 'afk' ? '■□' : status === 'available' ? '□■' : '□□'
+      const cells = status === 'afk' ? '■□' : status === null ? '□□' : '□■'
       // The intent is fixed by this drawing: a press never toggles a later value on disk.
       const intended = status === 'afk' ? 'back' : status === null ? null : 'afk'
       const label = decorated && s.read.kind === 'ok' && status === 'afk' && !s.pending && !s.failed
@@ -436,8 +481,6 @@ export const register: Register = (on, options) => {
 
       const press = async () => {
         if (s.pending || intended === null) return
-        s.onboarding = false
-        s.report = null
         s.pending = true
         try {
           $.ui.invalidate('ui.render')
@@ -495,9 +538,13 @@ export const register: Register = (on, options) => {
           {s.report && Link ? <Link href={s.report} label="Report a problem: open the form on GitHub" /> : null}
           {[...s.warnings].map(text => <Text key={text} dimColor>{text}</Text>)}
           {s.onboarding ? <Box flexDirection="column">
-            <Text dimColor>{"AFKSwitch is ready: click the AFK box when you leave, and again when you're back."}</Text>
+            <Text dimColor>{e.viewport?.isFullscreen === false
+              // The main screen takes no clicks.
+              ? 'AFKSwitch is ready: type /afk [note] when you leave, and /back to see what needs you.'
+              : "AFKSwitch is ready: click the AFK box when you leave, and again when you're back."}</Text>
             <Text dimColor>An orange border means you are away.</Text>
-            <Text dimColor>Use /afk [note] to leave a note, and /back to see what needs you.</Text>
+            {e.viewport?.isFullscreen === false ? null
+              : <Text dimColor>Use /afk [note] to leave a note, and /back to see what needs you.</Text>}
           </Box> : null}
         </Box>
       )

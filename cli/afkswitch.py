@@ -416,9 +416,13 @@ def transition(command: str, context: str | None = None) -> dict:
             if prior.kind == "future":
                 raise CliError("unsupported_state_version", f"unsupported state version {prior.version}")
             previous = prior.state
-            same = previous is not None and previous["status"] == status and previous["context"] == context
+            same = (previous is not None and previous["status"] == status
+                    # `afk` alone keeps the note
+                    and (previous["context"] == context or (status == "afk" and context is None)))
             new = previous if same else {
-                "version": STATE_VERSION, "status": status, "since": now_iso(), "context": context,
+                "version": STATE_VERSION, "status": status, "context": context,
+                # A new note while away is a change, not a new absence: `since` stays.
+                "since": previous["since"] if previous and previous["status"] == status else now_iso(),
                 "generation": (previous["generation"] if previous else 0) + 1}
             if not same:
                 if prior.kind in ("malformed", "invalid"):
@@ -483,8 +487,8 @@ def describe(state: dict) -> str:
     """One line: `AFK since 14:02 (2h 5m) · "sleep" · g31`."""
     if state["status"] is None:
         if state["found"] == "missing":
-            return "no presence saved yet · run `afkswitch afk` when you leave"
-        return f"state.json is {state['found']} · run `afkswitch afk` or `afkswitch back` to replace it"
+            return "no presence saved yet · run `afkswitch.py afk` when you leave"
+        return f"state.json is {state['found']} · run `afkswitch.py afk` or `afkswitch.py back` to replace it"
     since = parse_since(state["since"])
     try:
         when = since.astimezone().strftime("%H:%M") if since else state["since"]
@@ -511,7 +515,8 @@ def parse_note(rest: list) -> str | None:
     if rest == ["--context-stdin"]:
         data = sys.stdin.buffer.read()
         try:
-            return data.decode("utf-8-sig")
+            # As a shell pipes it: Windows line ends, and a last one that is not part of the note.
+            return data.decode("utf-8-sig").replace("\r\n", "\n").removesuffix("\n")
         except UnicodeDecodeError:
             raise CliError("invalid_context", "context is not valid UTF-8 text")
     if first.startswith("--"):
@@ -533,6 +538,9 @@ def run(argv: list) -> str:
 
 def main(argv: list | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
+    if args in (["--help"], ["-h"]):
+        print(USAGE)
+        return 0
     try:
         out, code = run(args), 0
     except CliError as exc:
@@ -544,4 +552,6 @@ def main(argv: list | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # A pipe on Windows takes the system code page, which cannot hold every note.
+    sys.stdout.reconfigure(encoding="utf-8")
     sys.exit(main())

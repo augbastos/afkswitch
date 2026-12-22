@@ -62,6 +62,36 @@ class Transitions(Base):
         self.assertEqual(self.present.read_bytes(), b"")
         self.assertEqual(json.loads(self.state.read_text())["status"], "available")
 
+    def test_a_new_note_keeps_when_the_absence_began(self):
+        self.put(json.dumps({"version": 2, "status": "afk", "since": "2026-09-30T12:00:00+00:00", "context": "lunch",
+                             "generation": 4}))
+        out = self.ok("afk", "longer", "lunch")
+        self.assertEqual((out["since"], out["generation"], out["context"]), ("2026-09-30T12:00:00+00:00", 5, "longer lunch"))
+
+    def test_afk_alone_while_away_keeps_the_note(self):
+        self.ok("afk", "lunch")
+        out = self.ok("afk")
+        self.assertEqual((out["changed"], out["context"], out["generation"]), (False, "lunch", 1))
+
+    def test_status_with_any_note_can_be_piped(self):
+        self.ok("afk", "--context", "\u65e5\u672c caf\u00e9 \U0001f600")
+        env = {k: v for k, v in self.env.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
+        proc = subprocess.run([sys.executable, "-I", str(CLI), "status"], env=env, capture_output=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("\u65e5\u672c caf\u00e9 \U0001f600", proc.stdout.decode("utf-8"))
+
+    def test_a_note_piped_with_windows_line_ends(self):
+        proc = subprocess.run([sys.executable, "-I", str(CLI), "afk", "--context-stdin"], env=self.env,
+                              input=b"lunch\r\nback at two\r\n", capture_output=True, timeout=60)
+        self.assertEqual(json.loads(proc.stdout).get("context"), "lunch\nback at two", proc.stdout)
+
+    def test_help_and_the_command_it_names(self):
+        code, out = self.run_cli("--help")
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("usage: afkswitch.py "), out)
+        code, out = self.run_cli("status")
+        self.assertIn("`afkswitch.py afk`", out)
+
     def test_idempotent_repeat(self):
         first = self.ok("afk", "x")
         again = self.ok("afk", "x")

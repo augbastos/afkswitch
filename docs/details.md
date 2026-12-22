@@ -13,7 +13,8 @@ in the [presence specification](../spec/presence.md).
 /back ask                  also ask the sessions that need you, are busy, or moved
 /back ask 3                ask the first 3 of them
 /back ask all --yes        ask every other session (--yes: needed above 5)
-/back ask api docs         ask sessions matching those names, ids or session id starts
+/back ask api "my docs"    ask those sessions, by name or id; quote a name with spaces
+                           when you give more than one
 ```
 
 The switch sits above the prompt in the Claude Code CLI. `AFK  □■` is available, and
@@ -35,7 +36,7 @@ by a newer AFKSwitch, out of reach, or broken (then `/afk` or `/back` starts a n
 and keeps a copy unless the old one was empty).
 
 The first time it runs in an interactive session, the switch shows three short lines of
-onboarding. A press or a prompt clears them. If you already have your own `/afk` or
+onboarding. A press, a prompt, `/afk` or `/back` clears them. If you already have your own `/afk` or
 `/back` skill or command, yours answers and a line under the switch says so.
 
 `/afk-report` prints a link to the bug form on GitHub with the plugin version, the Claude Code
@@ -128,7 +129,7 @@ its `status`:
 | Busy, no update for 30 min or more | Working, but the transcript has not changed for 30 minutes |
 | Turn ended | The turn is over. Not necessarily finished: a question in plain text lands here |
 | Failed or stopped | A background session that failed or stopped |
-| No longer running | Sessions that left a file in `sessions/` and are gone now |
+| No longer running | Sessions that moved during the absence and are gone now |
 
 "Last moved" comes from the modification time of the transcript whose path each
 interactive session saved in `sessions/<session id>`. `/back` deletes the file of a
@@ -244,7 +245,9 @@ AFKSwitch created: a folder you named in `AFKSWITCH_STATE_DIR` keeps the mode yo
 described above.
 
 The other way to script it is `claude -p --tools "" --model haiku "/afk note"`. It needs a
-signed-in Claude Code. A handled command prints an output that starts with `afkswitch:`.
+signed-in Claude Code. A handled command prints an output that starts with `afkswitch:`, and
+exit code 0 with it means the change was saved. Git Bash turns `/afk` into a file path: put
+`MSYS_NO_PATHCONV=1` in front there.
 If the mod did not load in that run, Claude Code sends the text to the model as a prompt:
 a small paid turn that saves nothing (seen on Claude Code 2.1.346 on Windows). Check the
 output before relying on it, or use the CLI, which never runs a model.

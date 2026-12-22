@@ -97,7 +97,23 @@ Code 2.1.333 or later and no Python.
   what was installed. An edited one is moved to `afkswitch-backup-<UTC time>/` next to the
   skills folder. A full uninstall keeps the shared app folder and the `afkswitch` command
   while any host could not be undone, and says so. A host file that is not plain JSON and
-  holds no AFKSwitch hook no longer blocks the uninstall.
+  holds no AFKSwitch hook no longer blocks the uninstall. Installing again moves an edited
+  skill aside the same way, and uninstalling one host leaves the skills another one still uses.
+- Changing the note while away keeps when the absence began, so `/back` gives its whole length.
+  `/afk` with no note while away keeps the note.
+- A session that was open when the plugin was installed (`/reload-plugins`) follows changes made
+  elsewhere: until Claude Code watches the state file for it, the mod looks at the file every 2
+  seconds.
+- `/back ask` takes a name with spaces, and quoted names when there is more than one. It says
+  which name matched nothing, and the start of a session id counts only from 8 characters.
+- "No longer running" counts only sessions that moved during the absence. A conversation left by
+  `/clear` and the sessions of another Claude Code profile are not counted.
+- With no state file the switch shows `□■`: nobody is away. `□□` now only means that the state
+  cannot be read.
+- The first-use lines go away with `/afk` and `/back` too, and on the main screen, which takes
+  no clicks, they name the commands.
+- The CLI writes UTF-8, so `status` can be piped on Windows with any note. `--context-stdin`
+  takes Windows line ends. `--help` prints the usage.
 - CI: the final `ci-passed` job accepts a skipped safety job on a push or a manual run.
 
 ### Added

@@ -72,6 +72,19 @@ test('a replace refused a few times is retried', async () => {
   assert.ok(out.ok && disk(dir).status === 'afk')
 })
 
+test('a new note while away keeps when the absence began', async () => {
+  const dir = fresh()
+  const first = await transition(host({}), dir, 'afk', 'lunch')
+  await new Promise(done => setTimeout(done, 5))
+  const second = await transition(host({}), dir, 'afk', 'longer lunch')
+  assert.ok(first.ok && second.ok && second.changed)
+  assert.equal(second.state.since, first.state.since)
+  assert.equal(second.state.generation, 2)
+  const third = await transition(host({}), dir, 'afk', null)
+  assert.ok(third.ok && !third.changed)
+  assert.equal(third.state.context, 'longer lunch')
+})
+
 test('empty, broken and invalid files are unknown; a transition backs up what it replaces', async () => {
   const $ = host({})
   for (const [raw, why, kept] of [['', 'empty', false], ['{nope', 'malformed', true], ['{"version":1,"status":"afk","since":"2026-01-01T00:00:00Z","context":null}', 'invalid', true]] as const) {

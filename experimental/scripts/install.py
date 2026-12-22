@@ -188,7 +188,11 @@ def skill(root: Path, name: str, un: bool, app: Path | None = None, stamp: str =
         return [("move", dest, root.parent / f"afkswitch-backup-{stamp}" / root.name / name)]
     if dest.exists() and not mine and not (dest.is_dir() and not any(dest.iterdir())):
         raise Refuse(f"{dest} exists and is not an AFKSwitch skill. Move it away first, or use /afkswitch:{name}.")
-    return [("copy", ROOT / "skills" / name, dest)]
+    new = ROOT / "skills" / name
+    if mine and not any(same_tree(src, dest) for src in ((app / "skills" / name) if app else None, new) if src):
+        # Edited since it was installed: the edits are kept aside, not overwritten.
+        return [("move", dest, root.parent / f"afkswitch-backup-{stamp}" / root.name / name), ("copy", new, dest)]
+    return [("copy", new, dest)]
 
 
 # --- planning ----------------------------------------------------------------------------
@@ -222,10 +226,21 @@ def plugin_enabled(path: Path) -> bool:
         return False
 
 
-def plan_host(h, a, home, app, py, plan, un):
+# Hosts that read the same skills folder, and the file that says each is wired.
+SHARED_SKILLS = {"codex": ".codex/hooks.json", "cursor": ".cursor/hooks.json", "copilot": ".copilot/hooks/afkswitch.json"}
+
+
+def plan_host(h, a, home, app, py, plan, un, hosts=()):
     app_p = posix(app)
     subs = [("<python>", py), ("<app>", app_p)]
     agents = home / ".agents/skills"
+    others = [o for o, f in SHARED_SKILLS.items() if un and o not in hosts and "presence_hook.py" in read(home / f)]
+
+    def agent_skills():
+        if others:
+            plan.note(h, f"/afk and /back stay in {agents}: {', '.join(others)} still uses them")
+        else:
+            plan.skills(h, agents, un)
 
     if h == "claude":
         settings = home / ".claude/settings.json"
@@ -240,7 +255,7 @@ def plan_host(h, a, home, app, py, plan, un):
         hooks = home / ".codex/hooks.json"
         new = None if un else fill(tmpl("hooks/codex.json")["hooks"], [('python3 "${PLUGIN_ROOT}/', f'"{py}" "{app_p}/')])
         plan.step(h, lambda: put(hooks, edit_json(hooks, h, new)))
-        plan.skills(h, agents, un)
+        agent_skills()
         toml, table = home / ".codex/config.toml", re.compile(r"^\s*\[sandbox_workspace_write\]", re.M)
         if un or a.codex_writable_state:
             state = posix(state_dir(home))
@@ -262,14 +277,14 @@ def plan_host(h, a, home, app, py, plan, un):
         hooks = home / ".cursor/hooks.json"
         new = None if un else fill(tmpl("adapters/cursor/hooks.json")["hooks"], subs)
         plan.step(h, lambda: put(hooks, edit_json(hooks, h, new, {"version": 1})))
-        plan.skills(h, agents, un)
+        agent_skills()
     elif h == "copilot":
         f = home / ".copilot/hooks/afkswitch.json"
         if un:
             plan.step(h, lambda: [("remove", f, None)] if f.is_file() else [])
         else:
             plan.step(h, lambda: put_ours(f, dump(fill(tmpl("adapters/copilot/afkswitch.json"), subs))))
-        plan.skills(h, agents, un)
+        agent_skills()
     elif h == "agy":
         plug = home / ".gemini/config/plugins/afkswitch"
         if un:
@@ -469,7 +484,7 @@ def main(argv=None) -> int:
         plan.note("cli", f"add {shim.parent} to PATH to use `afkswitch` from any terminal"
                          + (" (or rerun with --add-to-path)" if os.name == "nt" else ""))
     for h in hosts:
-        plan_host(h, a, home, app, py_posix, plan, un)
+        plan_host(h, a, home, app, py_posix, plan, un, hosts)
     # The app folder holds the hook scripts and the shim runs the CLI from it: both go only when every host let go.
     shared = ("app", "cli")
     if un and names is None:

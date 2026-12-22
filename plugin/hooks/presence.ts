@@ -10,7 +10,7 @@ export type Read =
   | { kind: 'missing' }  // no file yet: nobody is away
   | { kind: 'unknown'; why: 'empty' | 'malformed' | 'invalid' | 'future' | 'unreadable' }
 /** What a conversation was last told: the `data` of its newest presence row. */
-export type Row = { status: Status; generation: number }
+export type Row = { status: Status; generation: number; since?: string | undefined }  // rows from before 0.10.0 have no `since`
 /** `warning`: the state was saved, and something after that failed (the `present` file, the read-back). */
 export type Outcome =
   | { ok: true; changed: boolean; state: State; previous: State | null; backup: string | null; warning: string | null }
@@ -70,7 +70,8 @@ export function parseState(raw: string): Read {
 export function due(read: Read, last: Row | null): 'away' | 'back' | null {
   if (read.kind === 'unknown') return null
   if (read.kind === 'ok' && read.state.status === 'afk')
-    return last?.status === 'afk' && last.generation === read.state.generation ? null : 'away'
+    return last?.status === 'afk' && last.generation === read.state.generation
+      && (last.since ?? read.state.since) === read.state.since ? null : 'away'
   return last?.status === 'afk' ? 'back' : null
 }
 
@@ -323,8 +324,10 @@ export async function transition($: EngineInterface, dir: string, command: 'afk'
     if (prior.kind === 'unknown' && prior.why === 'future') return { ok: false, error: 'state.json was written by a newer AFKSwitch; update this one' }
     if (prior.kind === 'unknown' && prior.why === 'unreadable') return { ok: false, error: 'state.json could not be read' }
     const previous = prior.kind === 'ok' ? prior.state : null
-    const same = previous !== null && previous.status === status && previous.context === context
-    const state: State = same ? previous : { version: 2, status, since: new Date().toISOString(), context, generation: (previous?.generation ?? 0) + 1 }
+    const same = previous !== null && previous.status === status
+      && (previous.context === context || (status === 'afk' && context === null))   // /afk alone keeps the note
+    // A new note while away is a change, not a new absence: `since` stays.
+    const state: State = same ? previous : { version: 2, status, since: previous?.status === status ? previous.since : new Date().toISOString(), context, generation: (previous?.generation ?? 0) + 1 }
     let backup: string | null = null
     if (!same) {
       if (prior.kind === 'unknown' && prior.why !== 'empty') {

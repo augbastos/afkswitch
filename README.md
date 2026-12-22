@@ -118,7 +118,8 @@ end-to-end effect is not verified; see the [compatibility page](docs/compatibili
 1. `python cli/afkswitch.py status [--json] | afk [note] | back`: one standard-library
    file, outside the plugin. It never runs a model.
 2. `claude -p --tools "" --model haiku "/afk note"`: needs a signed-in Claude Code.
-   Success is an output that starts with `afkswitch:`. If the mod did not load in that
+   Success is exit code 0 and an output that starts with `afkswitch:`. In Git Bash, put
+   `MSYS_NO_PATHCONV=1` in front, or `/afk` becomes a file path. If the mod did not load in that
    run, the text goes to the model instead: a small paid turn, nothing saved (seen on
    Claude Code 2.1.346 on Windows). Use the CLI above when a run must never reach a model.
 
