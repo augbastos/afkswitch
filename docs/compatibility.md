@@ -10,7 +10,7 @@ jobs; the results are on the repository's Actions page.
 
 | Job | What it checks |
 |---|---|
-| Mod | `claude plugin test` and `claude plugin validate --strict` on the plugin and on the marketplace manifest, on Linux, with two exact, lockfile-pinned Claude Code versions: the floor 2.1.333 (`.github/ci/floor`) and a pinned current one (`.github/ci`, moved by Dependabot) |
+| Mod | `claude plugin test` and `claude plugin validate --strict` on the plugin and on the marketplace manifest, with two exact, lockfile-pinned Claude Code versions: the floor 2.1.333 (`.github/ci/floor`) on Linux and a pinned current one (`.github/ci`, moved by Dependabot) on Linux and macOS. Not on Windows, where the host problem below makes the test kit fail to start now and then |
 | State and CLI | The mod's state code (run by Node) and the CLI against real files, on Linux, Windows and macOS (Apple Silicon); Python 3.13 on all three, and 3.9 on Linux |
 | Install | On Linux, Windows and macOS: install the 0.9.0 tree from a local marketplace, update it to the change under test, check the installed version and that no 0.9 Python hook or skill file is left, then uninstall |
 | Experimental adapters | The frozen adapters' tests, on Linux |
@@ -38,6 +38,13 @@ Linux:
 - State and CLI tests on real files, including the folder mode 0700.
 - Mod tests on Claude Code 2.1.346, twice.
 - Install 0.9 -> update -> uninstall on 2.1.346.
+
+2026-12-23, local runs, all passing:
+
+- Windows: mod tests and install 0.9 -> update -> uninstall on 2.1.354 and 2.1.356; state tests;
+  CLI tests on Python 3.9 and 3.13; the experimental adapters' tests.
+- Linux: mod tests on 2.1.333, 2.1.356 and 2.1.357; install 0.9 -> update -> uninstall on 2.1.356
+  and 2.1.357; state tests; CLI tests on Python 3.9 and 3.13; the experimental adapters' tests.
 
 Live on Windows, Claude Code 2.1.346, interactive sessions in a terminal:
 

@@ -108,18 +108,27 @@ jobs:
         run: python -m unittest discover -s test -p "test_*.py" -v
 
   mod:
-    name: Mod (Claude Code ${{ matrix.claude }})
+    name: Mod (${{ matrix.platform }}, Claude Code ${{ matrix.claude }})
     strategy:
       fail-fast: false
       matrix:
         # Both are exact versions from a lockfile. The floor is the one plugin.json engines declares;
         # the pinned one moves by a reviewed Dependabot pull request. `latest` runs in weekly.yml only.
+        # Not on Windows: there the host sometimes cannot start its test kit (docs/compatibility.md).
         include:
           - claude: 2.1.333 floor
             lock: .github/ci/floor
+            os: ubuntu-latest
+            platform: Ubuntu
           - claude: pinned
             lock: .github/ci
-    runs-on: ubuntu-latest
+            os: ubuntu-latest
+            platform: Ubuntu
+          - claude: pinned
+            lock: .github/ci
+            os: macos-latest
+            platform: macOS
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     defaults:
       run:

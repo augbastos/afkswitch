@@ -126,6 +126,7 @@ class WorkflowContract(unittest.TestCase):
         self.assertEqual(engines, ">=2.1.333")
         for os_name in ("ubuntu-latest", "windows-latest", "macos-latest"):
             self.assertIn(f"os: {os_name}", self.JOBS["state"])
+            self.assertEqual(f"os: {os_name}" in self.JOBS["mod"], os_name != "windows-latest")
             self.assertIn(f"os: {os_name}", self.JOBS["install"])
         self.assertNotIn("secrets.", self.CI)
 
