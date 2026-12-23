@@ -175,6 +175,10 @@ Simulated clock (mod tests): absences of 8, 12, 20 and 24 hours with a tool call
 minutes give one note, no write, no new process, and the right duration on `/back`. This
 is a simulation, not an absence of real hours.
 
+A real absence: 2026-12-23, Windows, Claude Code 2.1.354, an earlier build of 0.10.0, 20 hours and
+39 minutes. Two interactive sessions worked during it. Each was told once when it began and once
+when it ended, and the one that compacted twice was told again after each compaction.
+
 ## No live check recorded
 
 - The organization-policy case, where user mods' `classic.*` hooks do not run.
@@ -182,7 +186,6 @@ is a simulation, not an absence of real hours.
 - The `present` file with Remote Control or phone notifications.
 - macOS with a real host.
 - Linux in an interactive session.
-- An absence of real hours.
 
 The mod needs Claude Code 2.1.333 or later, the floor declared in
 `plugin/.claude-plugin/plugin.json`.
