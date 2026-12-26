@@ -11,69 +11,22 @@
 
 **AFKSwitch by augbastos** — Tell your agents when you're away and when you're back.
 
-AFKSwitch is a presence plugin for coding agents: mark yourself away, then return
-to collect status where the host supports it. Presence is not permission.
-
-## Status
-
-Full support in Claude Code. Codex, Hermes Agent, Cursor, GitHub Copilot CLI and
-Antigravity hear your presence through hooks the [installer](#every-agent-on-this-machine)
-wires; those hooks are tested with synthetic input, not yet in each live host.
-See [compatibility](#compatibility-at-a-glance).
-
-### Compatibility at a glance
-
-Capabilities from [the adapter matrix](adapters/capabilities.json):
-
-| Host | State | Sync | Notify peers | Collect return status | Visual switch |
-|---|---|---|---|---|---|
-| Claude Code | yes | yes | yes | yes | terminal and desktop app, with modules |
-| Codex | yes | each prompt and tool call, via hooks (not live-verified) | no | no | no |
-| Hermes Agent | yes | each model call while away, via a hook (not live-verified) | no | no | no |
-| Cursor | yes | new sessions while away, via a hook (not live-verified) | no | no | no |
-| GitHub Copilot CLI | yes | new sessions while away, via a hook (not live-verified) | no | no | no |
-| Antigravity CLI | yes | each model call while away, via a hook (not live-verified) | no | no | no |
-| Generic local agent (Ollama and others) | yes | before each turn, if the host calls the helper | no | no | no |
-
-**Only Claude Code tells running sessions at once.** Every other agent learns at its next
-hook, and none of their hooks is verified in a live host yet. See
-[tested versions and limits](docs/compatibility.md).
-
-## What it does
-
-```text
-/afk [optional context]     I'm physically away
-/back [optional context]    I'm physically present again
-```
-
-In Claude Code, `/afk` saves your presence and tells the live local sessions the host
-can reach; the report names any it could not reach. Authorized work continues, and
-only steps that need you wait. `/back` collects a summary with what needs you first,
-then what got done. See [usage](docs/details.md#usage) for context and return behavior.
-
-Click the Claude Code switch to change your presence without a note, even mid-turn.
-A changed click writes `/afkswitch:afk` or `/afkswitch:back` in the transcript.
-See [switch mechanics](docs/details.md#claude-code-visual-switch).
+AFKSwitch is a Claude Code plugin. In the Claude Code CLI, click the switch above the
+prompt, or type `/afk`, when you leave. Click again, or type `/back`, when you return. Clicks need
+Claude Code's fullscreen interface (`/tui fullscreen`); `/afk` and `/back` work in any. Presence is not
+permission: being away changes no approval rule unless you turn that option on.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/states-dark.png">
   <img src="assets/readme/states-light.png" alt="The switch in its two states: at the computer (set by /back) and away from the computer (set by /afk)">
 </picture>
 
-## Requirements
-
-- `python3` (Python 3.9+) on `PATH`.
-- For the switch: a Claude Code build with function hooks.
-- On Windows, check that `python3 --version` answers: the Python install manager from
-  python.org provides `python3`, the older classic installer provides only `python`.
-
-AFKSwitch is a Claude Code Mod, live-tested on **2.1.287 on Windows**.
-The [compatibility record](docs/compatibility.md) distinguishes local-marketplace
-module loading from live clicks and peer notification.
-
 ## Install
 
-For Claude Code:
+Needs Claude Code 2.1.333 or later. The plugin is a native Claude Code mod in TypeScript.
+It needs no Python, starts no hook process and installs no skills. One mod for Windows, macOS and Linux.
+Tested on Windows; reports from macOS and Linux are welcome: type `/afk-report`. What was tested is on
+the [compatibility page](docs/compatibility.md).
 
 ```text
 /plugin marketplace add augbastos/afkswitch
@@ -81,113 +34,169 @@ For Claude Code:
 /reload-plugins
 ```
 
-If your build does not load installed mods, use the [local clone](#local-clone).
-See [switch setup and behavior](docs/details.md#claude-code-visual-switch) for details.
+Set the two [options](#approvals-while-away) in `/config` or at install. To remove it:
+`claude plugin uninstall afkswitch@afkswitch`. If you added `CLAUDE_CLIENT_PRESENCE_FILE`
+to your settings, remove it from the `env` block too. Otherwise Claude Code keeps reading
+a `present` file that no longer changes.
 
-### Local clone
-
-```sh
-git clone https://github.com/augbastos/afkswitch.git
-claude --plugin-dir ./afkswitch
-```
-
-### Every agent on this machine
-
-From a clone or the downloaded plugin folder (Python 3.9+), one command finds the agents
-you have and wires each one to the same presence. It shows every change first, backs up
-each file it edits and asks before writing.
+## Use
 
 ```text
-python scripts/install.py --dry-run      # show what would change
-python scripts/install.py                # review the changes, then confirm
-python scripts/install.py --host claude  # only some agents
-python scripts/install.py --uninstall    # remove everything it added
+/afk [note]                              I'm away. The note is optional.
+/back                                    I'm back. Shows what needs me.
+/back ask [n | all | names] [--yes]      Also ask other sessions for a short report.
+/afk-report                              Report a problem: a GitHub link with your versions filled in.
 ```
 
-It also installs the `afkswitch` command, for any terminal or an OS keyboard shortcut:
+The switch does the same as `/afk` and `/back` without a note. Orange border: away. In a
+terminal too short for the box it takes one row without the border, and the cells `■□`
+(away) and `□■` (available) still show the state.
+
+`/back` shows a local summary and starts no model turn. It runs `claude agents --json --all`
+once and groups your other sessions (Needs you, Busy, Turn ended and so on). "Turn ended"
+does not mean finished: a question asked in plain text lands there. On screen the summary
+is shown to you only and is not added to the session's context.
+
+`/back ask` is the explicit, paid option. It opens one turn in this session that asks the
+model to send one fixed question with Claude Code's SendMessage tool. The targets are up
+to 5 sessions: first those that need you, then busy ones, then ones that moved while you
+were away. Or name them, or use `all`. More than 5 needs `--yes`. The cost is printed.
+Claude Code's own rules for messages between sessions apply. It needs an interactive
+session: in one with no person at it (`claude -p`) it is refused before anything changes.
+
+If you already have your own `/afk` or `/back` skill or command, yours answers.
+
+## What agents are told
+
+When you go away, each conversation gets one short note at its next step. Subagents and
+workflow agents get it in their own conversation. For example:
 
 ```text
-afkswitch afk [--context TEXT]   # away
-afkswitch back                   # here again
-afkswitch status                 # one line: AFK since 14:02 (2h 5m) · "sleep" · g31
+AFKSwitch (a plugin the user installed): the user is away since 2026-12-13 14:02 (UTC+00:00). Their note: "lunch". Being away changes no permission.
 ```
 
-[Installer details](docs/details.md#installer), per agent and on removal.
+A note over 2048 characters is refused. The notice shows the first 300. When you come
+back, only conversations that were told you were away get `AFKSwitch: the user is back.`
+A session that never met an absence gets nothing. After a compaction the note is given
+again.
 
-### Codex
+`/afk` and `/back` send nothing to other sessions (only `/back ask` does). Open sessions
+show a change on their switch through Claude Code's file watcher, and the agent in each is
+told at its next step: a prompt, the start of a turn or the end of a batch of tool calls. An
+idle session is left alone, however often you switch.
+
+## Approvals while away
+
+By default, approval requests behave as Claude Code does on its own.
+
+Option `declineWhileAway` (off by default): while you are away, a request that
+would wait for you is declined at once, so the agent moves on. That includes a request you
+would otherwise have approved from Remote Control. It never approves anything. It
+leaves alone AskUserQuestion and plan-mode prompts, sessions with no person at them (`-p`,
+SDK) and any request another hook already decided. After 20 declines in a row with no tool
+that ran in between, it stops and the native prompt waits. The count starts again when your
+presence changes. When you return, the summary lists what was declined, by session and tool:
+`Requests declined (3): web (Bash 2, Edit 1)`.
+
+Where an organization's policy keeps user mods from running `classic.*` hooks, this option
+does nothing (not checked live). Claude Code's own `permissions.denyInsteadOfPrompting`
+setting always declines. Option `decorations` (off): a playful label beside the switch.
+
+## Optional presence file
+
+`~/.afkswitch/present` exists while `state.json` says available: `/back` (or the
+switch) creates it and `/afk` removes it. With no state file yet there is no `present`
+either, so run `/back` once before you set `CLAUDE_CLIENT_PRESENCE_FILE`. It has an effect
+only if you point Claude Code at it, with this in the `env` block of your settings. Its
+end-to-end effect is not verified; see the [compatibility page](docs/compatibility.md).
+
+```json
+{ "env": { "CLAUDE_CLIENT_PRESENCE_FILE": "<home>/.afkswitch/present" } }
+```
+
+## Scripting
+
+1. `python cli/afkswitch.py status [--json] | afk [note] | back`: one standard-library
+   file, outside the plugin. It never runs a model.
+2. `claude -p --tools "" --model haiku "/afk note"`: needs a signed-in Claude Code.
+   Success is exit code 0 and an output that starts with `afkswitch:`. In Git Bash, put
+   `MSYS_NO_PATHCONV=1` in front, or `/afk` becomes a file path. If the mod did not load in that
+   run, the text goes to the model instead: a small paid turn, nothing saved (seen on
+   Claude Code 2.1.346 on Windows). Use the CLI above when a run must never reach a model.
+
+## Upgrading
+
+From 0.9 or earlier:
 
 ```text
-codex plugin marketplace add https://github.com/augbastos/afkswitch
-codex plugin add afkswitch@afkswitch
+claude plugin marketplace update afkswitch
+claude plugin update afkswitch@afkswitch
 ```
 
-Use `$afkswitch:afk` and `$afkswitch:back`. The plugin adds no hooks; the
-[installer](#every-agent-on-this-machine) does. Codex's default sandbox keeps the skills
-from writing the state folder: use the `afkswitch` command, or see
-[Codex sandbox setup](docs/details.md#codex-sandbox).
+Then restart, or run `/reload-plugins`, in every open session: a session opened before
+the update keeps the old code.
 
-## Try it in 30 seconds
+Old AFKSwitch versions installed skills named `afk` and `back`. If one is still there, it
+answers `/afk` and `/back` before the mod does, and the switch warns about it. Look in
+`~/.claude/skills/afk` and `~/.claude/skills/back` (and `.claude/skills/` in a project).
+Remove a folder only if its `SKILL.md` is AFKSwitch's. Or run the old installer's
+`--uninstall`, below. From a clone of this repository:
 
-1. Open two Claude Code sessions in two terminals with AFKSwitch loaded.
-2. Click the switch in one session to set AFK.
-3. Watch the other session get told and continue its authorized work.
-4. Click again to return and collect status.
+- Old `install.py` or `install.ps1` hooks for Claude Code keep declining approvals while
+  you are away, and the switch shows a warning. Remove them with
+  `python experimental/scripts/install.py --uninstall --host claude`. That removes only
+  the Claude Code part. `--uninstall` alone removes everything the installer put in
+  place, except a PATH entry added with `--add-to-path`. A skill folder you edited since is
+  moved, not deleted, to `afkswitch-backup-<UTC time>/` next to the skills folder. If a
+  host could not be undone, the shared app folder and the `afkswitch` command stay and the
+  installer says so: run it again after fixing that host.
+- If you also installed for other agents, run `python experimental/scripts/install.py`
+  once, so their helper keeps the `present` file too.
+- If you installed AFKSwitch as a Codex plugin from this marketplace, remove that plugin
+  and use `python experimental/scripts/install.py --host codex`.
 
-<img src="assets/readme/afkswitch-demo.gif" alt="Real Claude Code capture: present, one click sets AFK and tells the other session, the other session keeps working and reports, one click back">
-
-## Test
-
-Run from the repo root with Python 3.9+ and `pytest`:
+To go back to 0.9, use a clone at its last commit as the marketplace:
 
 ```text
-python scripts/validate.py
-python -m pytest conformance -q -p no:cacheprovider
+git clone https://github.com/augbastos/afkswitch
+git -C afkswitch checkout d012e9c
+claude plugin marketplace remove afkswitch
+claude plugin marketplace add ./afkswitch
+claude plugin install afkswitch@afkswitch
 ```
 
-See [conformance](conformance/README.md) for CI and optional checks.
+Removing the marketplace also removes the plugin and its saved options; set them again
+after. 0.9 reads the state file 0.10 wrote, and 0.10 reads it again after an update.
+If you set `CLAUDE_CLIENT_PRESENCE_FILE`, remove it first: 0.9 does not keep the `present`
+file, so Claude Code could go on reading that you are here while you are away.
 
-## Layout
+## Known problems
 
-| Path | What is in it |
-|---|---|
-| `skills/` | The `afk` and `back` skills and the bundled state helper |
-| `hooks/` | Sync hooks and the Claude Code switch module (`switch.tsx`) |
-| `adapters/` | Capability matrix and per-host adapters (generic, Antigravity) |
-| `spec/` | The portable presence specification |
-| `conformance/` | Model-independent tests and checker |
-| `evals/` | Opt-in local model evals |
-| `scripts/` | Validator, packager, logo generator and the sync hook script |
-| `docs/` | Details, compatibility record, history |
-| `assets/` | Logos and README pictures |
-| `.claude-plugin/`, `.codex-plugin/`, `plugin.json` | Plugin manifests |
+- On Windows, some Claude Code versions often fail to load any mod at startup
+  (`failed to initialize Segmenter`). In an interactive session Claude Code shows the line
+  `afkswitch: hooks module did not load`; there is no switch and `/afk` is unknown. The
+  agent is unaffected and your saved presence does not change. Start the session again.
+  This is a host bug
+  ([anthropics/claude-code#116906](https://github.com/anthropics/claude-code/issues/116906));
+  AFKSwitch does not work around it. The affected versions and counts are on the
+  [compatibility page](docs/compatibility.md#known-host-problem).
+- WSL has its own `~/.afkswitch` and does not share state with Windows.
 
-## Configuration
+## Coverage
 
-| Variable | Effect |
-|---|---|
-| `AFKSWITCH_STATE_DIR` | Folder that holds `state.json` instead of `~/.afkswitch` |
-| `AFKSWITCH_KEEP_PROMPTS=1` | Keep Claude Code approval prompts open while you are away |
+What CI checks, what was run by hand, and what has no recorded run are all on the
+[compatibility page](docs/compatibility.md). Nothing is called supported unless it is
+recorded there.
 
-## What AFKSwitch reads, writes, and sends
+## Privacy
 
-Presence stays in a local state file. AFKSwitch runs no server and makes no network requests of its own. Messages between
-sessions travel through the host's own mechanisms and are governed by the host.
-Claude Code can send your optional context to other sessions through its own messaging.
-See [data handling](docs/details.md#what-afkswitch-reads-writes-and-sends),
-[privacy](PRIVACY.md) and [security](SECURITY.md).
+The AFKSwitch plugin and CLI make no network request; no account, telemetry, server or
+daemon. Your
+note becomes part of each session that is told, so it reaches the model like the rest of
+that conversation. See [privacy](PRIVACY.md) and [security](SECURITY.md).
 
-## How it works
-
-Claude Code syncs presence at session start and prompt submission. The switch
-re-reads state on host events. See [lifecycle sync](docs/details.md#lifecycle-sync),
-[switch mechanics](docs/details.md#claude-code-visual-switch), and the
-[presence specification](spec/presence.md).
-
-## Links
-
-[Changelog](CHANGELOG.md) · [Details and usage](docs/details.md) ·
-[Compatibility](docs/compatibility.md) · [Presence specification](spec/presence.md) ·
-[Writing an adapter](adapters/README.md) · [Conformance tests](conformance/README.md) ·
+[Changelog](CHANGELOG.md) · [Details](docs/details.md) · [Compatibility](docs/compatibility.md) ·
+[Presence specification](spec/presence.md) · [Other agents](experimental/README.md) ·
 [Support](SUPPORT.md) · [Contributing](CONTRIBUTING.md)
 
 ## Licence

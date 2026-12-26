@@ -1,91 +1,87 @@
 # Privacy
 
-AFKSwitch runs no server and makes no network requests of its own. Messages between
-sessions travel through the host's own mechanisms and are governed by the host.
+The AFKSwitch plugin and CLI make no network request. They have no account, telemetry,
+server or daemon. They do not sell or share data and need no credentials.
 
-## What the reference implementation does
+`/afk-report` only prints a link to this project's bug form on GitHub. The link carries the plugin
+version, the Claude Code version, the operating system and the terminal's name (`TERM_PROGRAM`), and
+you can read all of it. The plugin sends nothing. Opening the link gives GitHub those four values, and
+an issue exists only if you submit the form.
 
-- stores presence locally in `~/.afkswitch/state.json`: status, the time it began, your
-  optional note, and a change counter (`generation`);
-- copies malformed state content to `state.json.corrupt-<time>` before replacing it,
-  provided its bytes can be read; you may delete those copies at any time. If the state
-  file cannot be read, the transition fails and the file stays intact;
-- restricts that folder to your user where the operating system allows it without
-  elevation (`0700` / `0600` on macOS and Linux; on Windows it inherits your profile's
-  permissions and is never widened);
-- in Claude Code, uses the host's own session messaging to tell your other local sessions;
-- does not create an AFKSwitch account;
-- does not send telemetry or run analytics;
-- does not sell or share user data;
-- does not require credentials.
+## What it stores
 
-Optional context supplied after `/afk` is stored locally and, in hosts with peer messaging,
-is included in the messages the host delivers to your other sessions so they understand
-your presence context.
+Everything is in `~/.afkswitch/` (or the folder in `AFKSWITCH_STATE_DIR`), on your machine:
 
-Optional context after `/back` is event-only: it appears in the helper's JSON output and
-peer messages when supported, while durable available state keeps context null. A generic
-local host can read state once at a lifecycle boundary and keep generation, presence and
-an opaque reset checkpoint in its session context. No watcher or background process is added.
+- `state.json`: your status (`afk` or `available`), the time it began, your optional note
+  (up to 2048 characters) and a change counter. Schema version 2.
+- `state.json.lock`: exists for a few milliseconds while a change is written.
+- `present`: an empty file that exists exactly while `state.json` says available. `/back`
+  (or the switch) creates it and `/afk` removes it. With no state file yet there is none.
+- `sessions/<session id>`: one small file per interactive Claude Code session, and one for
+  the first session of any kind that finds no state folder (that write makes it). It holds
+  the path of that session's transcript and is used only to tell when the session last
+  moved. `/back` removes the file of a session that is no longer running, only when the file
+  is named as a session id; any other file there is left alone.
+- `declined/<session id>`: only with `declineWhileAway` on, one line per declined request:
+  the tool's name, never the command or the file it was about. The next `/back` (or the switch)
+  shows them to you and removes the file.
+- `state.json.corrupt-<time>`: a copy of a state file that was damaged or in an old
+  format, made before it is replaced. It can hold an old note. Delete it any time.
 
-The opt-in eval harness stores synthetic prompts' model outputs and results locally at
-the chosen output path. It runs only when explicitly invoked; host data handling still
-applies, and outputs should be reviewed before sharing.
+The mod also writes one marker to Claude Code's own plugin store (`onboardingVersion`),
+so the first-run lines show once.
 
-## Host behavior
+## What reaches the model
 
-Version 0.6 replaces the earlier "no hooks" constraint with two read-only lifecycle
-hooks, SessionStart and UserPromptSubmit, because sessions started after `/afk` and
-changes from another host need current presence. In Claude Code the same hook also runs
-after each tool call (PostToolUse), so a turn already running learns of a switch click; after
-a tool call it reads the transcript only when the state changed in the last 10 minutes. `scripts/presence_hook.py` reads
-`~/.afkswitch/state.json` through the existing helper and the end of the session transcript (the last 256 KiB, widening to 4 MiB and at most 64 MiB
-only while no marker is found) to find its last AFKSwitch marker. It outputs only the universal
-presence event (status, generation, AFK context and presence semantics) in host context,
-followed in Claude Code and Codex by the skill's fixed guidance text from its
-`references/message.md`, never transcript contents. Antigravity's PreInvocation variant reads no transcript and
-outputs an ephemeral AFK event only. These lifecycle hooks never write state or transcripts,
-change permissions, poll, run in the background or use the network. Any error exits 0 without
-output; missing, invalid and future state versions also produce nothing. No database
-or checkpoint file is created. Host transcript retention still follows host policy.
+When you go away, one short note is written into the transcript of each conversation
+that is told: the time, and your note in quotes, cut to 300 characters. The model reads
+it as part of that conversation. Auto mode's classifier sees it too. Do not put a secret
+in a note. Agent hosts process transcripts under their own terms and privacy policies,
+and AFKSwitch does not control that.
 
-In Claude Code a third read-only hook, `PermissionRequest`, reads the same state file. While
-you are away it answers "not now" to Claude Code's own approval prompts, so the call is
-declined instead of the session waiting. It can only decline, never approve. It receives the
-tool name and input from the host and stores or sends none of it. It leaves the prompt alone
-when you are present, when the state is missing or unreadable, for the `/afk` and `/back`
-helper's own run (not a command that only mentions it or chains another onto it), and when
-`AFKSWITCH_KEEP_PROMPTS` is `1`, `true` or `yes`.
+When you return, conversations that were told you were away get the line `AFKSwitch: the
+user is back.` The earlier note stays in their transcript. Your note goes nowhere else,
+and nothing is sent between sessions on `/afk` or `/back`.
 
-Agent hosts may process prompts, skills, messages, logs, or local files according to their
-own terms and privacy policies. AFKSwitch does not control host-level data handling.
+`/back` runs `claude agents --json --all` once (with the plugin's own folder as working
+directory) and shows the session names and states to you only. That command is Claude Code
+itself, under Claude Code's own terms. On screen this summary is not added to the session's
+context. In a non-interactive run (`claude -p`) it is part of the command's output. The
+summary also appears in the session transcript as the command's output, and in Claude
+Code's debug log when debug logging is on.
 
-The optional Claude Code terminal visual switch reads presence from the local state file using
-the function-hooks filesystem API (`AFKSWITCH_STATE_DIR` overrides the home location).
-At session start it also reads the host store's `onboardingVersion` marker and writes
-`1` when no numeric value of at least `1` is present, to show onboarding once.
-It uses version, status and, while you are away, your AFK context: a keyword match on it
-picks one fixed label (sleeping, at work, shopping, traveling) drawn beside the switch, and
-with no context at all a random idle label (such as "at the park") may show instead. A
-label is visible to anyone who sees your screen. The switch keeps the context text in memory
-in a session-local
-drawing cache and never displays your
-context, and never writes state itself, reads transcripts, starts Python during
-render, polls or makes network requests. A click runs the bundled state helper once
-(`afk` or `back`, no context), which writes the state file exactly as `/afk` and `/back`
-do. When that changed the state, it sends each live local session the same message the
-skill sends (no context), through the host's session messaging, and appends that message
-to this session's own conversation; host data handling applies.
-Codex and Antigravity hook files remain experimental and are not selected by default
-manifests; their live-host sync is not claimed.
+`/back ask` is different on purpose. It opens one model turn in the current session that
+asks the model to send one fixed question (it holds no note) to the sessions you chose,
+with Claude Code's SendMessage tool. The names (quoted, cut to 60 characters) and ids of
+those sessions are in that turn.
 
-The installer (`scripts/install.py`) reads the configuration folders of the agents it
-supports to see which you have, copies AFKSwitch to a folder of its own and, after you
-approve a diff, adds its hook entries to those agents' config files. It keeps a backup of
-each file it changes and a list of its edits next to the copy, so it can remove them
-again. It sends nothing anywhere.
+## What it reads
 
-## Future changes
+- The state files above.
+- The `hooks` key of your user settings, once at session start, to warn you when hooks
+  from an older install are still there. Nothing from it is stored or sent.
+- With `declineWhileAway` on, the tool name of each approval request that would wait for
+  you. It is kept in `declined/` until you return, and never sent.
 
-If a future adapter introduces network services, telemetry, authentication, or externally
-stored data, this policy must be updated before that adapter is released.
+## Who can read the folder
+
+On macOS and Linux the plugin and the CLI narrow the folder to mode 0700 (with `chmod
+700`) every time they change the state, but only when it is the default `~/.afkswitch` or
+AFKSwitch created it. A folder you named in `AFKSWITCH_STATE_DIR` keeps the mode you gave
+it. `AFKSWITCH_STATE_DIR` must be an absolute path to a folder. A relative path, a
+file-system root (`/`) or a bare drive (a drive letter and a colon, with or without a slash) is refused and nothing is changed. The
+CLI creates its files, including the backup copy, with mode 0600.
+If `chmod` cannot run, the folder keeps the host's default mode: run `chmod 700
+~/.afkswitch` yourself on a shared machine. On Windows the folder inherits your profile's
+permissions, and AFKSwitch never widens them.
+
+## The scripts
+
+`cli/afkswitch.py` uses only the standard library and no network modules. The code in
+`experimental/` for other agents does the same and sends nothing anywhere. It is frozen
+and not exercised against current hosts.
+
+## Changes to this policy
+
+If a future version adds a network service, telemetry, an account or stored data outside
+the folder above, this policy changes before that version is released.

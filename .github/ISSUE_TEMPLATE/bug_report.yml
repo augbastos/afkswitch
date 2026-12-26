@@ -10,14 +10,14 @@ body:
     id: version
     attributes:
       label: AFKSwitch version
-      placeholder: "0.6.4"
+      placeholder: "0.10.0"
     validations:
       required: true
   - type: input
     id: host
     attributes:
       label: Claude Code version (or other host and version)
-      placeholder: "Claude Code 2.1.287"
+      placeholder: "Claude Code 2.1.356"
     validations:
       required: true
   - type: input
@@ -54,13 +54,13 @@ body:
     id: expected
     attributes:
       label: Expected behavior
-      description: What should happen with switch rendering, a click, or peer notification?
+      description: What should happen with the switch, a command or what the agent was told?
     validations:
       required: true
   - type: textarea
     id: actual
     attributes:
       label: Actual behavior
-      description: What did you see instead with switch rendering, a click, or peer notification?
+      description: What did you see instead with the switch, a command or what the agent was told?
     validations:
       required: true

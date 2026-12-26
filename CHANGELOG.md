@@ -4,6 +4,156 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-26
+
+AFKSwitch for Claude Code is now a native TypeScript mod in `plugin/`. It needs Claude
+Code 2.1.333 or later and no Python.
+
+### Changed
+
+- The plugin is the only thing a Claude Code user installs. It has no Python, no hook
+  processes and no skills. One mod for Windows, macOS and Linux.
+- Approval requests are no longer declined while you are away. That is now the option
+  `declineWhileAway` (off by default). When on, it never approves anything, and it leaves
+  alone AskUserQuestion and plan-mode prompts, sessions with no person at them and any
+  request another hook already decided. After 20 declines in a row with no tool call that
+  ran in between, it stops and the native prompt waits. The declining and the cases it
+  leaves alone were checked live against real prompts on Windows, except plan-mode
+  prompts, sessions with no person at them and the 20-decline stop, which only the mod
+  tests cover.
+- Agents get one short note per conversation when you go away, and a one-line note on
+  your return only if they were told you were away. Subagents and workflow agents are
+  told in their own conversation. A session that never met an absence gets nothing.
+- `/afk` and `/back` send nothing to other sessions (only `/back ask` does). Open sessions
+  show a change through Claude Code's file watcher, and each agent is told at its next step:
+  a prompt, the start of a turn or the end of a batch of tool calls. Nothing is written to an
+  idle conversation. Checked live with three interactive sessions on Windows.
+- `/back` no longer asks every session for a report. It shows a local summary built from
+  `claude agents --json --all`, with no model turn. The old behavior is now `/back ask
+  [n | all | names] [--yes]`: one turn in this session that asks the model to send one
+  fixed question to up to 5 sessions with Claude Code's SendMessage tool. Delivery to
+  another interactive session was checked live on Windows: it is addressed by name.
+- `/afk` and `/back` say when a broken state file was kept as a backup.
+- Playful labels beside the switch are off unless the option `decorations` is on, and the
+  switch no longer animates.
+- The switch is drawn only in the Claude Code CLI. In a terminal too short for the box it
+  takes one row without the border.
+- Other agents' adapters moved to `experimental/` from 0.9 with three changes: the
+  installer refuses to install for Claude Code, uninstalling one host keeps the shared
+  command, and the state helper keeps the `present` file. Unlike the mod and the CLI, the
+  helper still migrates a version-1 state file. They install only through
+  `python experimental/scripts/install.py`. The Codex marketplace route is gone.
+- On macOS and Linux the plugin and the CLI narrow the state folder to mode 0700 on every
+  change, when it is the default `~/.afkswitch` or a folder AFKSwitch created, and the CLI
+  creates a backup file private from the first byte.
+- A dead lock is removed only by the writer holding `state.json.lock.break`, which looks
+  again first, so a fresh lock that took its place is never removed. 0.9 moved a dead lock
+  aside and could give it back to the wrong writer.
+- The plugin and the CLI judge a state file the same way, checked on one shared set of 58
+  files: hour 24, minute 60, offset `+05:60` and Feb 30 are refused by both, `2.0` is read as
+  the integer 2 by both, and a file nested too deep is a broken file, not a crash.
+- The `/back` summary on screen is one row per line, and messages no longer repeat the
+  plugin's name.
+- The CLI moved to `cli/afkswitch.py`. It is one standard-library file outside the plugin.
+- The mod registers no `tool.call` or `tool.run` hook, because Claude Code documents that
+  such a hook turns off a web fetch's or web search's move to the background, a served
+  call's live output and Code Mode's wait for a stopped result. An agent in the
+  middle of a turn learns of a change from one stat of the state file at the end of each batch
+  of tool calls.
+- With `declineWhileAway` on, the return summary lists what was declined while you were away,
+  by session and tool. Only the tool's name is kept, on this machine, until you return.
+- `declineWhileAway` registers its hooks only when it is on. It declines at once while you
+  are away in an interactive session, which includes a request you would have approved from
+  Remote Control. The count of 20 declines is read and updated with no wait in between, so
+  requests arriving together cannot pass it, and it starts afresh when your presence
+  changes. Only a tool that ran resets it: Claude Code's `PostToolUse`, which a declined
+  call never fires (checked live).
+- A writer that stalled past the stale age and lost the lock saves nothing ("another change
+  took over while this one was stalled; nothing was saved") and leaves `present` to the
+  writer that took over. It re-checks the lock before it changes `present` for an absence,
+  before it replaces `state.json` and before the final `present` update; a save whose last
+  check fails says "saved, but another change now holds the lock; the present file was
+  left to it". The checks narrow the window, they do not close it. This replaces "the last
+  writer wins".
+- Once `state.json` is replaced, the change is saved. A failure after that is a warning
+  ("saved, but it could not be read back to check it" or "saved, but the present file could
+  not be updated: <reason>"), not "not switched". The CLI exits 0 and its JSON has a
+  `warning` key (`null` when all went well). A read-back that shows a different state is a
+  failure, and `present` follows the disk.
+- `AFKSWITCH_STATE_DIR` must be an absolute path to a folder. A relative path, a file-system
+  root or a bare drive is refused (the CLI: error `invalid_state_dir`, exit 1).
+- `/back` removes the pointer of a session that is no longer running only when the file is
+  named as a session id; any other file in `sessions/` is left alone.
+- `/back ask` within 15 minutes of coming back still covers the whole last absence. In a
+  session with no person at it (`claude -p`) it is refused with exit 1 before anything
+  changes.
+- An entry of an unexpected shape in `claude agents --json --all` is left out of the
+  summary (its session keeps its pointer), and a summary that cannot be built never makes
+  `/back` fail.
+- Pressing the switch to go away when another session or the CLI already went away keeps
+  that absence and its note. When a notice to a subagent cannot be delivered, the next
+  batch tries again.
+- The warning "another /afk or /back of yours answers first here" now points to "Upgrading"
+  in the README, which says how to find and remove old AFKSwitch skills.
+- The old installer's `--uninstall` removes a skill folder only when it is identical to
+  what was installed. An edited one is moved to `afkswitch-backup-<UTC time>/` next to the
+  skills folder. A full uninstall keeps the shared app folder and the `afkswitch` command
+  while any host could not be undone, and says so. A host file that is not plain JSON and
+  holds no AFKSwitch hook no longer blocks the uninstall. Installing again moves an edited
+  skill aside the same way, and uninstalling one host leaves the skills another one still uses.
+- Changing the note while away keeps when the absence began, so `/back` gives its whole length.
+  `/afk` with no note while away keeps the note.
+- A session that was open when the plugin was installed (`/reload-plugins`) follows changes made
+  elsewhere: until Claude Code watches the state file for it, the mod looks at the file every 2
+  seconds.
+- `/back ask` takes a name with spaces, and quoted names when there is more than one. It says
+  which name matched nothing, and the start of a session id counts only from 8 characters.
+- "No longer running" counts only sessions that moved during the absence. A conversation left by
+  `/clear` and the sessions of another Claude Code profile are not counted.
+- With no state file the switch shows `□■`: nobody is away. `□□` now only means that the state
+  cannot be read.
+- The first-use lines go away with `/afk` and `/back` too, and on the main screen, which takes
+  no clicks, they name the commands.
+- The CLI writes UTF-8, so `status` can be piped on Windows with any note. `--context-stdin`
+  takes Windows line ends. `--help` prints the usage.
+- CI: the final `ci-passed` job accepts a skipped safety job on a push or a manual run.
+
+### Added
+
+- Options `declineWhileAway` and `decorations`, set in `/config` or at install.
+- `/back ask`, the explicit and paid way to ask other sessions what they did.
+- `/afk-report`: prints a link to the bug form with your versions, system and terminal filled in. It sends
+  nothing and starts no model turn.
+- A file `~/.afkswitch/present` that exists while `state.json` says available
+  (`/back` creates it, `/afk` removes it, and there is none before the first `/back`), for Claude Code's
+  `CLAUDE_CLIENT_PRESENCE_FILE` setting. Its effect on phone notifications is not verified.
+- A small file per interactive session in `~/.afkswitch/sessions/`, used only to tell when
+  a session last moved. `/back` removes it once the session is gone.
+- A warning line on the switch when hooks from an older install are still in your settings.
+
+### Removed
+
+- The four Python hooks, the `afk` and `back` skills, the long guidance text sent to
+  sessions, and its ledger and report formats.
+- `AFKSWITCH_KEEP_PROMPTS`. Approvals are no longer declined by default.
+- Migration of a version 1 state file (AFKSwitch 0.4.x). Such a file is now backed up to
+  `state.json.corrupt-<time>` and replaced.
+- The capability matrix, the adapter guide, the opt-in model evals, the validation and
+  packaging scripts, the history page and the version 1 state schema.
+
+### Security
+
+- 0.9 listed sessions with a ListAgents tool call that did not consult your permission
+  rules. 0.10.0 makes no tool call on your behalf; `/back` runs `claude agents --json
+  --all` itself, a read-only command that is also outside permission rules.
+
+### Known problems
+
+- On Windows, Claude Code 2.1.339 and later sometimes loads no mod at startup (`failed
+  to initialize Segmenter`): 9 of 24 interactive starts on 2.1.346, 3 of 48 on 2.1.354, none
+  of 12 on 2.1.333. Reported as [anthropics/claude-code#116906](https://github.com/anthropics/claude-code/issues/116906); see
+  [compatibility](docs/compatibility.md).
+
 ## [0.9.0] - 2026-11-17
 
 ### Added

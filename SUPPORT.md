@@ -2,7 +2,7 @@
 
 AFKSwitch is an open-source project.
 
-- Bug reports: GitHub Issues
+- Bug reports: type `/afk-report` in Claude Code for a link with your versions filled in, or use GitHub Issues
 - Feature requests: GitHub Issues
 - Security issues: use a private GitHub security advisory
 - Documentation: start with the README and `spec/`
