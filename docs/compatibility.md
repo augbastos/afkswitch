@@ -14,7 +14,7 @@ jobs; the results are on the repository's Actions page.
 | State and CLI | The mod's state code (run by Node) and the CLI against real files, on Linux, Windows and macOS (Apple Silicon); Python 3.13 on all three, and 3.9 on Linux |
 | Install | On Linux, Windows and macOS: install the 0.9.0 tree from a local marketplace, update it to the change under test, check the installed version and that no 0.9 Python hook or skill file is left, then uninstall |
 | Experimental adapters | The frozen adapters' tests, on Linux |
-| Safety | On pull requests, a scan for secrets and critical effects against the base revision's policy |
+| Safety | On pull requests, a scan for secrets and critical effects against the base revision's policy. A change to the checks themselves then waits for the maintainer's approval |
 
 The weekly workflow ([`weekly.yml`](../.github/workflows/weekly.yml)) runs the plugin
 checks and the install check against the latest Claude Code, and type-checks the mod

@@ -148,4 +148,5 @@ The `Experimental adapters` job in `.github/workflows/ci.yml` installs the pinne
 dependencies from `.github/ci/requirements.txt` and runs
 `python -m pytest conformance -q -p no:cacheprovider` in the `experimental` folder.
 The required checks are `Safety` and `CI passed`. `CI passed` requires every job to
-succeed; only `Safety` may be skipped outside pull requests.
+succeed; only `Safety` may be skipped outside pull requests. `Owner approval` runs only for
+a change to the checks themselves.
