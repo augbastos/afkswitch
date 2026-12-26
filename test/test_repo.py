@@ -109,7 +109,7 @@ class WorkflowContract(unittest.TestCase):
         self.assertIn("  schedule:", weekly)
 
     def test_jobs_and_timeouts(self):
-        self.assertEqual(set(self.JOBS), {"safety", "state", "mod", "install", "experimental", "ci-passed"})
+        self.assertEqual(set(self.JOBS), {"safety", "state", "mod", "install", "experimental", "owner-approval", "ci-passed"})
         for name, job in self.JOBS.items():
             self.assertIn("timeout-minutes:", job, name)
         # Pull requests run exact, locked versions of Claude Code; only the weekly run takes `latest`.
@@ -148,6 +148,11 @@ class WorkflowContract(unittest.TestCase):
         self.assertIn("if: always()", gate)
         needs = re.search(r"needs: \[([^\]]+)\]", gate)[1].split(", ")
         self.assertEqual(sorted(needs), sorted(set(self.JOBS) - {"ci-passed"}))
+        # Once every other job has passed, a change that Safety leaves to the owner waits for the approval.
+        owner = self.JOBS["owner-approval"]
+        waits = re.search(r"needs: \[([^\]]+)\]\n    if: needs\.safety\.outputs\.needs_owner == 'true'\n", owner)[1].split(", ")
+        self.assertEqual(sorted(waits), sorted(set(needs) - {"owner-approval"}))
+        self.assertIn("\n    environment:\n      name: owner-approval\n", owner)
 
     @unittest.skipUnless(BASH and JQ, "Bash and jq required")
     def test_aggregate_rejects_failures_skips_and_cancellations(self):
@@ -163,11 +168,16 @@ class WorkflowContract(unittest.TestCase):
                 cases.append(results)
         for event in ("pull_request", "push", "workflow_dispatch"):
             for results in cases:
-                expected = all(r == "success" for r in results[1:]) and (
-                    results[0] == "success" or (results[0] == "skipped" and event != "pull_request"))
-                needs = json.dumps({key: {"result": value} for key, value in zip(names, results)})
-                commands.append(f"EVENT_NAME='{event}' NEEDS_JSON='{needs}' gate >/dev/null 2>&1")
-                commands.append(f'[ "$?" -eq {0 if expected else 1} ] || {{ echo "{event} {results}"; exit 99; }}')
+                for needs_owner in ("true", "false"):
+                    given = dict(zip(names, results))
+                    approval = given.pop("owner-approval")
+                    expected = all(value == "success" for key, value in given.items() if key != "safety") and (
+                        given["safety"] == "success" or (given["safety"] == "skipped" and event != "pull_request")) and (
+                        approval == "success" or (approval == "skipped" and needs_owner == "false"))
+                    needs = {key: {"result": value} for key, value in zip(names, results)}
+                    needs["safety"]["outputs"] = {"needs_owner": needs_owner}
+                    commands.append(f"EVENT_NAME='{event}' NEEDS_JSON='{json.dumps(needs)}' gate >/dev/null 2>&1")
+                    commands.append(f'[ "$?" -eq {0 if expected else 1} ] || {{ echo "{event} {needs_owner} {results}"; exit 99; }}')
         result = subprocess.run([BASH], input="\n".join(commands), cwd=ROOT, capture_output=True, text=True,
                                 timeout=120, creationflags=NO_WINDOW)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -182,10 +192,15 @@ class SafetyScript(unittest.TestCase):
         "gitleaks": ('printf "%s\\n" "$*" > "$SCAN_ARGS"\n'
                      '[ -e .gitleaksignore ] || [ -e .gitleaks.toml ] && echo present >> "$SCAN_ARGS"\n'
                      'exit "${SCAN_STATUS:-0}"\n'),
-        "git": 'printf "%s\\n" "${HEAD_SHA_FAKE:-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}"\n',
+        "git": ('case "$1" in\n'
+                'merge-base) printf "%s\\n" "$2"; exit ;;\n'
+                'show) [ "${2%%:*}" = "$BASE" ] && echo "  owner-approval:" || printf "%s\\n" "$PR_CI"; exit ;;\n'
+                'esac\n'
+                'printf "%s\\n" "${HEAD_SHA_FAKE:-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}"\n'),
         "gh": textwrap.dedent("""\
             case "$*" in
               *'/pulls/'*) printf '%s\\n' "$CHANGED_FILES" ;;
+              *'/environments/owner-approval'*) printf '%s\\n' "$ENV_RULES" ;;
               *'/contents/.github?ref='*) printf '%s\\n' "$BASE_ENTRIES" ;;
               *) exit 99 ;;
             esac
@@ -225,14 +240,16 @@ class SafetyScript(unittest.TestCase):
             env = dict(os.environ, FAKE_BIN=fake.as_posix(), PR_DIR=tmp.as_posix(), TMPDIR=tmp.as_posix(),
                        REPO="test/repo", PR="123", BASE="a" * 40, FAKE_GITLEAKS=(fake / "gitleaks").as_posix(),
                        SCAN_ARGS=(tmp / "scan-args").as_posix(), CHANGED_FILES="docs/test.md",
-                       BASE_ENTRIES="scripts\nworkflows")
+                       BASE_ENTRIES="scripts\nworkflows", ENV_RULES="required_reviewers",
+                       PR_CI="  owner-approval:", GITHUB_OUTPUT=(tmp / "output").as_posix())
             env.update(changes)
             # Resolve inside Bash so Windows drive colons never split the mock PATH.
             command = 'export PATH="$(cd "$FAKE_BIN" && pwd):$PATH"; exec bash .github/scripts/safety.sh'
             result = subprocess.run([BASH, "-c", command], cwd=ROOT, env=env, capture_output=True, text=True,
                                     timeout=60, creationflags=NO_WINDOW)
             args = (tmp / "scan-args").read_text() if (tmp / "scan-args").exists() else ""
-            return result.returncode, result.stdout + result.stderr, args
+            answer = (tmp / "output").read_text() if (tmp / "output").exists() else ""
+            return result.returncode, result.stdout + result.stderr + answer, args
 
     @unittest.skipUnless(BASH, "Bash required")
     def test_scan_uses_hardened_arguments_and_commit_range(self):
@@ -255,8 +272,13 @@ class SafetyScript(unittest.TestCase):
         for path in (".gitleaksignore", "sub/.gitleaks.toml", ".gitattributes"):
             with self.subTest(path=path):
                 code, output, _ = self.run_policy(CHANGED_FILES=path)
-                self.assertEqual(code, 1, output)
+                self.assertEqual(code, 0, output)
                 self.assertIn("changes what the secret scan sees", output)
+                self.assertIn("needs_owner=true", output)
+                # Red, not waiting: a leaked secret, no reviewer to wait for, or a ci.yml that dropped the wait.
+                for red in ({"SCAN_STATUS": "1"}, {"ENV_RULES": ""}, {"PR_CI": "jobs:"}):
+                    code, output, _ = self.run_policy(CHANGED_FILES=path, **red)
+                    self.assertEqual(code, 1, output)
 
     @unittest.skipUnless(BASH, "Bash required")
     def test_invalid_commit_ids_fail_closed(self):
